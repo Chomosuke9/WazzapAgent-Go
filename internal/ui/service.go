@@ -178,6 +178,8 @@ type WhatsAppChatSettingsDTO struct {
 	TriggerNamePattern string `json:"triggerNamePattern"`
 	TriggerSmart       bool   `json:"triggerSmart"`
 	TriggerSmartRules  string `json:"triggerSmartRules"`
+	TriggerIdleMin     int    `json:"triggerIdleMin"`
+	TriggerIdleMax     int    `json:"triggerIdleMax"`
 }
 
 // WhatsAppChatTaskDTO is a chat's scheduled (one-off) or daily task.
@@ -213,6 +215,8 @@ type SaveWhatsAppChatSettingsRequestDTO struct {
 	TriggerNamePattern string `json:"triggerNamePattern"`
 	TriggerSmart       bool   `json:"triggerSmart"`
 	TriggerSmartRules  string `json:"triggerSmartRules"`
+	TriggerIdleMin     int    `json:"triggerIdleMin"`
+	TriggerIdleMax     int    `json:"triggerIdleMax"`
 }
 
 type ResetWhatsAppChatSettingsRequestDTO struct {
@@ -629,7 +633,7 @@ func (s *AppService) SaveWhatsAppChatSettings(request SaveWhatsAppChatSettingsRe
 		settings, actionErr = runtime.SaveChatSettings(ctx, request.ChatID, control.AgentChatSettingsUpdate{
 			ExpectedVersion: agent.ConfigVersion(expectedVersion), ModerationLevel: agent.ModerationLevel(request.ModerationLevel),
 			PromptOverrideMode: mode, PromptOverrideText: request.PromptOverrideText,
-			Triggers: agent.TriggerConfig{Mention: request.TriggerMention, Name: request.TriggerName, Reply: request.TriggerReply, NameRegex: request.TriggerNameRegex, NamePattern: request.TriggerNamePattern, Smart: request.TriggerSmart, SmartRules: request.TriggerSmartRules},
+			Triggers: agent.TriggerConfig{Mention: request.TriggerMention, Name: request.TriggerName, Reply: request.TriggerReply, NameRegex: request.TriggerNameRegex, NamePattern: request.TriggerNamePattern, Smart: request.TriggerSmart, SmartRules: request.TriggerSmartRules, IdleMin: request.TriggerIdleMin, IdleMax: request.TriggerIdleMax},
 		})
 		return actionErr
 	})
@@ -654,6 +658,7 @@ func chatSettingsDTO(settings control.AgentChatSettings) WhatsAppChatSettingsDTO
 		TriggerMention: settings.Triggers.Mention, TriggerName: settings.Triggers.Name, TriggerReply: settings.Triggers.Reply,
 		TriggerNameRegex: settings.Triggers.NameRegex, TriggerNamePattern: settings.Triggers.NamePattern,
 		TriggerSmart: settings.Triggers.Smart, TriggerSmartRules: settings.Triggers.SmartRules,
+		TriggerIdleMin: settings.Triggers.IdleMin, TriggerIdleMax: settings.Triggers.IdleMax,
 	}
 }
 

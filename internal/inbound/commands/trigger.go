@@ -19,7 +19,8 @@ func init() {
 		Description: "Shows and changes when the Agent replies in this group: /trigger shows it and how to change it; " +
 			"/trigger toggle has buttons; /trigger mention|name|reply|smart on|off; /trigger smart add <rule>, " +
 			"/trigger smart remove <number>, /trigger smart set <rules, one per line>, /trigger smart clear; " +
-			"/trigger pattern <regex>, /trigger regex off. Only the owner or a group admin can use it in a group.",
+			"/trigger pattern <regex>, /trigger regex off; /trigger idle <n>|<min>-<max>|off makes the Agent chime in " +
+			"after that many messages without a reply. Only the owner or a group admin can use it in a group.",
 		DeniedReply: "The /trigger command can only be used by the owner or an admin in a group.",
 		Run:         runTrigger,
 	})
@@ -140,6 +141,17 @@ func parseTriggerArgs(args string) (change func(*agent.TriggerConfig), done stri
 			}, fmt.Sprintf("Smart rule %d removed.", index), true
 		}
 	}
+	if field == "idle" {
+		if value == "off" {
+			return func(triggers *agent.TriggerConfig) { triggers.IdleMin, triggers.IdleMax = 0, 0 }, "Idle trigger is off.", true
+		}
+		min, max, ok := parseIdleRange(value)
+		if !ok {
+			return nil, "", false
+		}
+		return func(triggers *agent.TriggerConfig) { triggers.IdleMin, triggers.IdleMax = min, max },
+			fmt.Sprintf("Idle trigger set: I join after %s without a reply.", idleRangeLabel(min, max)), true
+	}
 	if field == "pattern" {
 		if value == "" || !utf8.ValidString(value) || len(value) > agent.MaxTriggerPatternBytes {
 			return nil, "", false
@@ -187,6 +199,33 @@ func smartRuleNumber(value string) (int, bool) {
 	return index, err == nil && index >= 1
 }
 
+// parseIdleRange reads "n" (an exact count) or "min-max" (a random range) for
+// /trigger idle.
+func parseIdleRange(value string) (min, max int, ok bool) {
+	value = strings.TrimSpace(value)
+	if first, second, ranged := strings.Cut(value, "-"); ranged {
+		minValue, errMin := strconv.Atoi(strings.TrimSpace(first))
+		maxValue, errMax := strconv.Atoi(strings.TrimSpace(second))
+		if errMin != nil || errMax != nil || minValue < 1 || maxValue < minValue || maxValue > agent.MaxIdleTriggerMessages {
+			return 0, 0, false
+		}
+		return minValue, maxValue, true
+	}
+	count, err := strconv.Atoi(value)
+	if err != nil || count < 1 || count > agent.MaxIdleTriggerMessages {
+		return 0, 0, false
+	}
+	return count, count, true
+}
+
+// idleRangeLabel says "exactly 5 messages" or "6-10 messages".
+func idleRangeLabel(min, max int) string {
+	if min == max {
+		return fmt.Sprintf("exactly %d %s", min, plural(min, "message", "messages"))
+	}
+	return fmt.Sprintf("%d-%d messages", min, max)
+}
+
 // formatTriggers says, in plain words, when the Agent replies in the group
 // and lists the smart rules.
 func formatTriggers(triggers agent.TriggerConfig, assistantName string) string {
@@ -204,8 +243,13 @@ func formatTriggers(triggers agent.TriggerConfig, assistantName string) string {
 		check(triggers.Reply) + " Reply: someone replies to my message",
 		check(triggers.Name) + " Name: " + nameDetail,
 		check(triggers.Smart) + " Smart: I read the other messages and reply when one is meant for me",
-		"",
 	}
+	if min, max, on := triggers.IdleTrigger(); on {
+		lines = append(lines, "✅ Idle: I join on my own after "+idleRangeLabel(min, max)+" without a reply")
+	} else {
+		lines = append(lines, "❌ Idle: I never join on my own")
+	}
+	lines = append(lines, "")
 	rules := triggers.SmartRuleList()
 	switch {
 	case len(rules) == 0:
@@ -229,6 +273,7 @@ const triggerUsage = "*How to change it*\n" +
 	"/trigger smart remove <number>: delete a rule\n" +
 	"/trigger smart set <rules, one per line>: replace all rules\n" +
 	"/trigger smart clear: delete all rules\n" +
+	"/trigger idle <n>: join on my own after exactly n messages with no reply; /trigger idle <min>-<max> makes that a rising chance; /trigger idle off disables it\n" +
 	"/trigger pattern <regex>: match the name with a regex; /trigger regex off goes back to my name"
 
 func check(enabled bool) string {
@@ -249,6 +294,8 @@ func triggerHelp(args string) string {
 			"A rule describes the message to catch, e.g. Someone insults, mocks, curses at or belittles another member. Then tell me what to do when it matches, and I'll remember it."
 	case "pattern", "regex":
 		return fmt.Sprintf("Send /trigger pattern <regex> (Go syntax, up to %d bytes; add (?i) to ignore case), or /trigger regex off to use my name again.", agent.MaxTriggerPatternBytes)
+	case "idle":
+		return fmt.Sprintf("Send /trigger idle <n> to join after exactly n messages with no reply, /trigger idle <min>-<max> for a rising chance between them (up to %d), or /trigger idle off.", agent.MaxIdleTriggerMessages)
 	case "mention", "reply", "name":
 		return "Send /trigger " + field + " on or /trigger " + field + " off."
 	}
@@ -259,6 +306,9 @@ func triggerHelp(args string) string {
 func triggerInvalid(triggers agent.TriggerConfig) string {
 	if len(triggers.SmartRuleList()) > agent.MaxSmartRules || len(triggers.SmartRules) > agent.MaxSmartRulesBytes {
 		return fmt.Sprintf("A group can have at most %d smart rules (%d characters in all). Remove one first with /trigger smart remove <number>.", agent.MaxSmartRules, agent.MaxSmartRulesBytes)
+	}
+	if triggers.IdleMin < 0 || triggers.IdleMax < triggers.IdleMin || triggers.IdleMax > agent.MaxIdleTriggerMessages {
+		return fmt.Sprintf("The idle trigger needs /trigger idle <n> or /trigger idle <min>-<max>, from 1 to %d messages.", agent.MaxIdleTriggerMessages)
 	}
 	if triggers.NameRegex && strings.TrimSpace(triggers.NamePattern) == "" {
 		return "There is no regex yet. Send /trigger pattern <regex> to set one."

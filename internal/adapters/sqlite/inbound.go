@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -288,6 +289,181 @@ func agentMentionContexts(bindings []conversation.MentionBinding) []agent.Mentio
 		mentions[index] = agent.MentionContext{Token: binding.Token, SenderRef: binding.SenderRef, Bot: binding.Bot}
 	}
 	return mentions
+}
+
+// IdleCount returns the chat's idle count: allowlisted group messages
+// recorded since the Agent's last reply that woke none of the chat's
+// triggers. A chat without a row has never counted one.
+func (store *InboundStore) IdleCount(ctx context.Context, key agent.Key) (int, error) {
+	if err := key.Validate(); err != nil {
+		return 0, agent.NewError(agent.ErrorInvalidArgument, "read idle count", err)
+	}
+	var count int
+	err := store.read.QueryRowContext(ctx, `SELECT message_count FROM chat_idle_state
+      WHERE tenant_id = ? AND account_id = ? AND chat_id = ?`,
+		key.TenantID.String(), key.AccountID.String(), key.ChatID.String(),
+	).Scan(&count)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, storageError("read idle count", err)
+	}
+	return count, nil
+}
+
+// NoteIdleMessage counts one more group message that woke no trigger.
+func (store *InboundStore) NoteIdleMessage(ctx context.Context, key agent.Key) error {
+	if err := key.Validate(); err != nil {
+		return agent.NewError(agent.ErrorInvalidArgument, "count idle message", err)
+	}
+	_, err := store.db.ExecContext(ctx, `INSERT INTO chat_idle_state(
+        tenant_id, account_id, chat_id, message_count, updated_at_ms
+      ) VALUES (?, ?, ?, 1, ?)
+      ON CONFLICT(tenant_id, account_id, chat_id) DO UPDATE SET
+        message_count = message_count + 1, updated_at_ms = excluded.updated_at_ms`,
+		key.TenantID.String(), key.AccountID.String(), key.ChatID.String(), store.clock.Now().UnixMilli(),
+	)
+	return storageError("count idle message", err)
+}
+
+// ResetIdleCount starts the chat's idle count over.
+func (store *InboundStore) ResetIdleCount(ctx context.Context, key agent.Key) error {
+	if err := key.Validate(); err != nil {
+		return agent.NewError(agent.ErrorInvalidArgument, "reset idle count", err)
+	}
+	_, err := store.db.ExecContext(ctx, `INSERT INTO chat_idle_state(
+        tenant_id, account_id, chat_id, message_count, updated_at_ms
+      ) VALUES (?, ?, ?, 0, ?)
+      ON CONFLICT(tenant_id, account_id, chat_id) DO UPDATE SET
+        message_count = 0, updated_at_ms = excluded.updated_at_ms`,
+		key.TenantID.String(), key.AccountID.String(), key.ChatID.String(), store.clock.Now().UnixMilli(),
+	)
+	return storageError("reset idle count", err)
+}
+
+// ClaimDispatch records a turn the chat's settings asked for, and reports
+// whether another worker recorded it first. Every ClaimDispatch of the same
+// candidate returns the first claim's message.
+func (store *InboundStore) ClaimDispatch(ctx context.Context, candidate conversation.DispatchCandidate) (inbound.ClaimedMessage, error) {
+	if err := candidate.Validate(); err != nil {
+		return inbound.ClaimedMessage{}, agent.NewError(agent.ErrorInvalidArgument, "claim dispatch", err)
+	}
+	providerMessageID := dispatchProviderMessageID(candidate)
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return inbound.ClaimedMessage{}, storageError("begin dispatch claim", err)
+	}
+	defer tx.Rollback()
+	nowMS := candidate.LoadedAt.UTC().UnixMilli()
+	if err := ensureAccount(ctx, tx, candidate.TenantID, candidate.AccountID, nowMS); err != nil {
+		return inbound.ClaimedMessage{}, err
+	}
+	var allowlisted int64
+	err = tx.QueryRowContext(ctx, `SELECT allowlisted FROM chats
+      WHERE tenant_id = ? AND account_id = ? AND id = ?`,
+		candidate.TenantID.String(), candidate.AccountID.String(), candidate.ChatID.String(),
+	).Scan(&allowlisted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return inbound.ClaimedMessage{}, agent.NewError(agent.ErrorNotFound, "claim dispatch", errors.New("chat does not exist"))
+	}
+	if err != nil {
+		return inbound.ClaimedMessage{}, storageError("load dispatch chat", err)
+	}
+	message, state, err := loadDispatch(ctx, tx, candidate, providerMessageID, allowlisted == 1)
+	if err == nil {
+		if err := tx.Commit(); err != nil {
+			return inbound.ClaimedMessage{}, storageError("commit duplicate dispatch claim", err)
+		}
+		return inbound.ClaimedMessage{Message: message, Duplicate: true, Handled: isHandledState(state)}, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return inbound.ClaimedMessage{}, storageError("look up dispatch dedup key", err)
+	}
+	messageID, err := identity.NewMessageID()
+	if err != nil {
+		return inbound.ClaimedMessage{}, agent.NewError(agent.ErrorInternal, "create dispatch message ID", err)
+	}
+	invocationID, err := identity.NewInvocationID()
+	if err != nil {
+		return inbound.ClaimedMessage{}, agent.NewError(agent.ErrorInternal, "create dispatch invocation ID", err)
+	}
+	causationID, err := identity.NewCausationID()
+	if err != nil {
+		return inbound.ClaimedMessage{}, agent.NewError(agent.ErrorInternal, "create dispatch causation ID", err)
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO inbound_events(
+		tenant_id, account_id, chat_id, invocation_id, message_id, causation_id,
+		invocation_cause, causation_kind, provider_message_id, sender_name, input_text, chat_kind,
+		from_me, owner, allowlisted, occurred_at_ms, received_at_ms, turn_state, updated_at_ms
+	  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 0, 0, ?, ?, ?, 0, ?)`,
+		candidate.TenantID.String(), candidate.AccountID.String(), candidate.ChatID.String(),
+		invocationID.String(), messageID.String(), causationID.String(),
+		uint8(agent.CauseIdleTrigger), uint8(agent.CausationRequest), providerMessageID,
+		candidate.Text, uint8(candidate.Kind), boolInt(allowlisted == 1),
+		candidate.OccurredAt.UTC().UnixMilli(), nowMS, nowMS,
+	)
+	if err != nil {
+		return inbound.ClaimedMessage{}, storageError("insert dispatch event", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return inbound.ClaimedMessage{}, storageError("commit dispatch claim", err)
+	}
+	return inbound.ClaimedMessage{Message: conversation.IncomingMessage{
+		ID: messageID, InvocationID: invocationID, CausationID: causationID,
+		TenantID: candidate.TenantID, AccountID: candidate.AccountID, ChatID: candidate.ChatID,
+		ChatKind: candidate.Kind, Text: candidate.Text,
+		Allowlisted: allowlisted == 1,
+		OccurredAt:  candidate.OccurredAt.UTC(), ReceivedAt: candidate.LoadedAt.UTC(),
+	}}, nil
+}
+
+// dispatchProviderMessageID is a dispatch candidate's idempotency key: one
+// idle turn per chat per batch of counted messages.
+func dispatchProviderMessageID(candidate conversation.DispatchCandidate) string {
+	return "idle-trigger:" + candidate.ChatID.String() + ":" + strconv.FormatInt(candidate.OccurredAt.UTC().UnixMilli(), 10)
+}
+
+// loadDispatch reads a dispatch turn by its dedup key. A dispatch row has no
+// sender, so unlike loadInboundByProvider it does not join participants.
+func loadDispatch(
+	ctx context.Context,
+	query actionQuerier,
+	candidate conversation.DispatchCandidate,
+	providerMessageID string,
+	allowlisted bool,
+) (conversation.IncomingMessage, int64, error) {
+	var (
+		messageValue, invocationValue, causationValue, text string
+		chatKind, occurredAt, receivedAt, state             int64
+	)
+	err := query.QueryRowContext(ctx, `SELECT message_id, invocation_id, causation_id, input_text, chat_kind,
+        occurred_at_ms, received_at_ms, turn_state
+      FROM inbound_events
+      WHERE tenant_id = ? AND account_id = ? AND chat_id = ? AND provider_message_id = ?`,
+		candidate.TenantID.String(), candidate.AccountID.String(), candidate.ChatID.String(), providerMessageID,
+	).Scan(&messageValue, &invocationValue, &causationValue, &text, &chatKind, &occurredAt, &receivedAt, &state)
+	if err != nil {
+		return conversation.IncomingMessage{}, 0, err
+	}
+	messageID, err := identity.ParseMessageID(messageValue)
+	if err != nil {
+		return conversation.IncomingMessage{}, 0, agent.NewError(agent.ErrorIntegrityFailure, "decode dispatch message", err)
+	}
+	invocationID, err := identity.ParseInvocationID(invocationValue)
+	if err != nil {
+		return conversation.IncomingMessage{}, 0, agent.NewError(agent.ErrorIntegrityFailure, "decode dispatch invocation", err)
+	}
+	causationID, err := identity.ParseCausationID(causationValue)
+	if err != nil {
+		return conversation.IncomingMessage{}, 0, agent.NewError(agent.ErrorIntegrityFailure, "decode dispatch causation", err)
+	}
+	return conversation.IncomingMessage{
+		ID: messageID, InvocationID: invocationID, CausationID: causationID,
+		TenantID: candidate.TenantID, AccountID: candidate.AccountID, ChatID: candidate.ChatID,
+		ChatKind: conversation.ChatKind(chatKind), Text: text, Allowlisted: allowlisted,
+		OccurredAt: time.UnixMilli(occurredAt).UTC(), ReceivedAt: time.UnixMilli(receivedAt).UTC(),
+	}, state, nil
 }
 
 func (store *InboundStore) MarkIgnored(ctx context.Context, message conversation.IncomingMessage, reason inbound.IgnoreReason) error {

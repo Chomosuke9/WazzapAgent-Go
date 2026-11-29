@@ -6,6 +6,7 @@ WazzapAgent Go is a complete rewrite of WazzapAgent: a self-hosted WhatsApp assi
 
 - Connect and manage a linked WhatsApp account.
 - Let the Agent respond in allowed direct chats and in groups when mentioned or replied to.
+- Let the Agent join a group on its own after it has been quiet a while: `/trigger idle <n>` or `/trigger idle <min>-<max>`, off by default.
 - Browse conversations, reply to messages, mention group members, and manage chat history.
 - Configure prompts, access rules, group triggers, and per-chat behavior.
 - Send broadcasts to multiple groups immediately or schedule them for later.

@@ -40,6 +40,9 @@ const (
 	CauseScheduledTask
 	CauseDirectRequest
 	CauseSubagentResult
+	// CauseIdleTrigger is an Agent turn the chat's idle trigger asked for, with
+	// no incoming message. Like a task it has no sender.
+	CauseIdleTrigger
 )
 
 type CausationKind uint8
@@ -196,6 +199,9 @@ const (
 	// the chat's running or finished sub-agent task, and the messages that
 	// carry a file. It is sent only to chats whose sub-agent is on.
 	ProvenanceSubagent
+	// ProvenanceIdle is the <idle_trigger> block: the instruction of a turn the
+	// chat's idle trigger started, so the model knows nobody addressed it.
+	ProvenanceIdle
 )
 
 type ModelMessage struct {
@@ -356,6 +362,7 @@ func validateInvocation(key Key, invocation Invocation) error {
 		CauseScheduledTask:  CausationTask,
 		CauseDirectRequest:  CausationRequest,
 		CauseSubagentResult: CausationSubagent,
+		CauseIdleTrigger:    CausationRequest,
 	}[invocation.Cause]
 	if expectedKind == 0 || invocation.Causation.Kind != expectedKind {
 		return NewError(ErrorInvalidArgument, "validate invocation", fmt.Errorf("cause and causation kind do not match"))
@@ -364,7 +371,7 @@ func validateInvocation(key Key, invocation Invocation) error {
 		if invocation.Sender == nil || invocation.Sender.ParticipantID.IsZero() || invocation.Sender.Ref.IsZero() {
 			return NewError(ErrorInvalidArgument, "validate invocation", fmt.Errorf("inbound invocation requires trusted sender context"))
 		}
-	} else if invocation.Cause == CauseScheduledTask || invocation.Cause == CauseSubagentResult {
+	} else if invocation.Cause == CauseScheduledTask || invocation.Cause == CauseSubagentResult || invocation.Cause == CauseIdleTrigger {
 		if invocation.Sender != nil {
 			return NewError(ErrorInvalidArgument, "validate invocation", fmt.Errorf("system invocation must not carry sender context"))
 		}

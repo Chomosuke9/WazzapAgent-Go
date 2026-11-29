@@ -85,6 +85,10 @@ func (logger *AgentLogger) ObserveAgentSucceeded(
 	)
 }
 
+func (logger *AgentLogger) ObserveAgentReplied(key agent.Key) {
+	logger.logger.Info("agent replied; idle count cleared", "chat_id", key.ChatID.String())
+}
+
 func agentTrigger(message conversation.IncomingMessage) string {
 	switch {
 	case message.ChatKind == conversation.ChatGroup && message.RepliedToBot:

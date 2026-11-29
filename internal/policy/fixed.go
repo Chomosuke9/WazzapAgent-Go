@@ -3,6 +3,7 @@ package policy
 import (
 	"context"
 	"errors"
+	"math/rand"
 	"sync"
 	"sync/atomic"
 
@@ -36,6 +37,9 @@ type FixedGate struct {
 	judge   ResponseJudge
 	judgeMu sync.Mutex
 	judged  map[identity.InvocationID]bool
+
+	// roll drives the idle trigger's chance; tests replace it.
+	roll func() float64
 }
 
 // ResponseJudge decides whether a group message that matched no other
@@ -53,9 +57,18 @@ func NewFixedGate(policyID identity.PolicyID, revision uint64, configs ConfigRea
 	if policyID.IsZero() || revision == 0 || configs == nil || chats == nil || authority == nil {
 		return nil, agent.NewError(agent.ErrorInvalidArgument, "create fixed policy", errors.New("policy reference and stores are required"))
 	}
-	gate := &FixedGate{policyID: policyID, revision: revision, configs: configs, chats: chats, authority: authority, assistantName: assistantName}
+	gate := &FixedGate{policyID: policyID, revision: revision, configs: configs, chats: chats, authority: authority, assistantName: assistantName, roll: rand.Float64}
 	gate.enabled.Store(enabled)
 	return gate, nil
+}
+
+// SetIdleRoll replaces the idle trigger's chance source. A roll returns a
+// number in [0, 1); the default is random.
+func (gate *FixedGate) SetIdleRoll(roll func() float64) {
+	if roll == nil {
+		roll = func() float64 { return 1 }
+	}
+	gate.roll = roll
 }
 
 // SetResponseJudge enables the smart trigger for chats that turn it on. With
@@ -65,16 +78,42 @@ func (gate *FixedGate) SetResponseJudge(judge ResponseJudge) { gate.judge = judg
 func (gate *FixedGate) SetEnabled(enabled bool) { gate.enabled.Store(enabled) }
 func (gate *FixedGate) Enabled() bool           { return gate.enabled.Load() }
 
-func (gate *FixedGate) AuthorizeInvocation(ctx context.Context, message conversation.IncomingMessage, snapshot agent.ConfigSnapshot) error {
+// AuthorizeInvocation authorizes a turn with one incoming message, or the
+// chat's idle-trigger turn when message is nil. An idle turn has no message,
+// sender, or trigger to check: the chat's stored settings asked for it, and
+// effects are still rechecked when they run.
+func (gate *FixedGate) AuthorizeInvocation(ctx context.Context, message *conversation.IncomingMessage, snapshot agent.ConfigSnapshot) error {
+	if message == nil {
+		if !gate.enabled.Load() {
+			return agent.NewError(agent.ErrorPermissionDenied, "authorize invocation", errors.New("agent kill switch is disabled"))
+		}
+		return gate.requirePolicy(snapshot.Permission)
+	}
 	if !gate.enabled.Load() || message.FromMe || message.ChatKind == conversation.ChatStatus ||
-		(message.ChatKind == conversation.ChatGroup && !gate.triggered(ctx, message, snapshot)) {
+		(message.ChatKind == conversation.ChatGroup && !gate.triggered(ctx, *message, snapshot)) {
 		return agent.NewError(agent.ErrorPermissionDenied, "authorize invocation", errors.New("message is not eligible"))
 	}
-	principal, err := HumanPrincipal(message)
+	principal, err := HumanPrincipal(*message)
 	if err != nil {
 		return err
 	}
 	return gate.authorizeHuman(ctx, principal, snapshot.Permission, false)
+}
+
+// NeedsDispatch reports whether the chat's settings ask for a turn this
+// message does not provide, and its text: the idle trigger, when count
+// messages have gone by since the Agent's last reply that woke none of the
+// chat's triggers. A direct chat's messages always wake the Agent, so only
+// groups count.
+func (gate *FixedGate) NeedsDispatch(message conversation.IncomingMessage, snapshot agent.ConfigSnapshot, count int) (string, bool) {
+	if !gate.enabled.Load() || message.FromMe || message.ChatKind != conversation.ChatGroup || count <= 0 {
+		return "", false
+	}
+	due, _ := snapshot.Triggers.IdleDue(count, gate.roll())
+	if !due {
+		return "", false
+	}
+	return agent.IdleInstruction, true
 }
 
 // NeedsJudgment reports whether AuthorizeInvocation would have to ask the

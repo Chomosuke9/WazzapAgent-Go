@@ -339,7 +339,21 @@ func (dispatcher *Dispatcher) queueAI(ctx context.Context, key agent.Key, messag
 
 // admitAI authorizes message and queues it for the chat's next turn.
 func (dispatcher *Dispatcher) admitAI(ctx context.Context, key agent.Key, message conversation.IncomingMessage, snapshot agent.ConfigSnapshot) error {
-	if err := dispatcher.policy.AuthorizeInvocation(ctx, message, snapshot); err != nil {
+	if err := dispatcher.policy.AuthorizeInvocation(ctx, &message, snapshot); err != nil {
+		// A group message no trigger woke still counts toward the chat's idle
+		// trigger, and may be the one that reaches it. Every other denial (the
+		// kill switch, a sender the durable policy no longer allows) counts
+		// harmlessly: NeedsDispatch checks them again.
+		if agent.IsCode(err, agent.ErrorPermissionDenied) {
+			if _, ok := dispatcher.policy.(DispatchPolicy); ok {
+				if noteErr := dispatcher.store.NoteIdleMessage(ctx, key); noteErr != nil && dispatcher.ctx.Err() == nil {
+					return noteErr
+				}
+				if admitErr := dispatcher.admitDispatch(ctx, key, message); admitErr != nil {
+					return admitErr
+				}
+			}
+		}
 		return dispatcher.ignore(ctx, message, IgnorePolicyDenied)
 	}
 	if resumed, err := dispatcher.responses.Resume(ctx, message); err != nil || resumed {
@@ -369,6 +383,81 @@ func (dispatcher *Dispatcher) admitAI(ctx context.Context, key agent.Key, messag
 		dispatcher.schedule(key, queue, delay)
 	}
 	return nil
+}
+
+// admitDispatch starts the turn the chat's settings ask for after message, if
+// any. It runs here, on the message that crossed the threshold, so an idle
+// turn is not repeated for messages that follow it in the same burst; the
+// store's dispatch claim, keyed on the message, absorbs retries.
+func (dispatcher *Dispatcher) admitDispatch(ctx context.Context, key agent.Key, message conversation.IncomingMessage) error {
+	policy, ok := dispatcher.policy.(DispatchPolicy)
+	if !ok {
+		return nil
+	}
+	count, err := dispatcher.store.IdleCount(ctx, key)
+	if err != nil {
+		return err
+	}
+	snapshot, err := dispatcher.loadSnapshot(ctx, message)
+	if err != nil {
+		return err
+	}
+	instruction, wants := policy.NeedsDispatch(message, snapshot, count)
+	if !wants {
+		return nil
+	}
+	claimed, err := dispatcher.store.ClaimDispatch(ctx, conversation.DispatchCandidate{
+		TenantID: message.TenantID, AccountID: message.AccountID, ChatID: message.ChatID,
+		Kind:     message.ChatKind,
+		LoadedAt: dispatcher.options.Clock.Now(), OccurredAt: message.ReceivedAt, Text: instruction,
+	})
+	if err != nil {
+		return err
+	}
+	// The count reached a decision and starts over, whether the turn runs or
+	// was already claimed by a retry: the next batch counts from zero.
+	if err := dispatcher.store.ResetIdleCount(ctx, key); err != nil && dispatcher.ctx.Err() == nil {
+		dispatcher.options.Report(err)
+	}
+	if claimed.Handled {
+		return nil
+	}
+	return dispatcher.queueDispatch(ctx, key, claimed.Message)
+}
+
+// queueDispatch queues a dispatch turn in its chat, the way admitAI queues a
+// message, so the chat still runs one turn at a time.
+func (dispatcher *Dispatcher) queueDispatch(ctx context.Context, key agent.Key, message conversation.IncomingMessage) error {
+	if resumed, err := dispatcher.responses.Resume(ctx, message); err != nil || resumed {
+		return err
+	}
+	dispatcher.mu.Lock()
+	defer dispatcher.mu.Unlock()
+	queue := dispatcher.chat(key)
+	for _, queued := range queue.pending {
+		if queued.InvocationID == message.InvocationID {
+			return nil
+		}
+	}
+	if queue.overflow || queue.refilling || len(queue.pending) >= maxPending {
+		queue.overflow = true
+		return nil
+	}
+	queue.pending = append(queue.pending, message)
+	if !queue.running {
+		delay := dispatcher.options.Debounce
+		if uint32(len(queue.pending)) >= dispatcher.options.BurstCap {
+			delay = 0
+		}
+		dispatcher.schedule(key, queue, delay)
+	}
+	return nil
+}
+
+// loadSnapshot reads the chat's current config.
+func (dispatcher *Dispatcher) loadSnapshot(ctx context.Context, message conversation.IncomingMessage) (agent.ConfigSnapshot, error) {
+	_, snapshot, err := dispatcher.loadAgent(ctx, message)
+	return snapshot, err
 }
 
 // schedule starts the chat's next turn after delay. Callers hold mu.

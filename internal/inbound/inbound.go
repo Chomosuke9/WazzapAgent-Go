@@ -20,6 +20,18 @@ type ClaimedMessage struct {
 
 type Store interface {
 	ClaimAndResolveSender(context.Context, conversation.IncomingCandidate) (ClaimedMessage, error)
+	// ClaimDispatch records a turn the chat's settings asked for, and reports
+	// whether another worker recorded it first. Every ClaimDispatch of the
+	// same candidate returns the first claim's message.
+	ClaimDispatch(context.Context, conversation.DispatchCandidate) (ClaimedMessage, error)
+	// IdleCount returns the chat's idle count: allowlisted group messages
+	// that woke no trigger since the Agent's last reply.
+	IdleCount(context.Context, agent.Key) (int, error)
+	// NoteIdleMessage counts one more such message.
+	NoteIdleMessage(context.Context, agent.Key) error
+	// ResetIdleCount starts the chat's count over. It is best-effort
+	// bookkeeping: a failed write is reported, not fatal to the turn.
+	ResetIdleCount(context.Context, agent.Key) error
 	MarkIgnored(context.Context, conversation.IncomingMessage, IgnoreReason) error
 	command.Store
 	IsChatMuted(context.Context, agent.Key, identity.SenderRef, time.Time) (bool, error)
@@ -41,6 +53,8 @@ type Store interface {
 type AgentLifecycleObserver interface {
 	ObserveAgentTriggered(conversation.IncomingMessage, uint32, string)
 	ObserveAgentSucceeded(conversation.IncomingMessage, agent.InvokeResult, time.Duration, string)
+	// ObserveAgentReplied reports a reply the Agent delivered to a chat.
+	ObserveAgentReplied(agent.Key)
 }
 
 type discardAgentLifecycleObserver struct{}
@@ -49,6 +63,7 @@ func (discardAgentLifecycleObserver) ObserveAgentTriggered(conversation.Incoming
 }
 func (discardAgentLifecycleObserver) ObserveAgentSucceeded(conversation.IncomingMessage, agent.InvokeResult, time.Duration, string) {
 }
+func (discardAgentLifecycleObserver) ObserveAgentReplied(agent.Key) {}
 
 // AIActivity owns best-effort WhatsApp UX signals. They are runtime behavior,
 // not model tools and not permission-controlled moderation commands.
@@ -87,7 +102,9 @@ type Registry interface {
 }
 
 type Policy interface {
-	AuthorizeInvocation(context.Context, conversation.IncomingMessage, agent.ConfigSnapshot) error
+	// AuthorizeInvocation authorizes message, or the chat's idle-trigger turn
+	// when message is nil.
+	AuthorizeInvocation(context.Context, *conversation.IncomingMessage, agent.ConfigSnapshot) error
 	ModelCapabilities(agent.PermissionConfig) (agent.CapabilitySet, error)
 }
 
@@ -96,6 +113,16 @@ type Policy interface {
 // with Options.SmartDebounce zero, every message is authorized as it arrives.
 type JudgmentPolicy interface {
 	NeedsJudgment(conversation.IncomingMessage, agent.ConfigSnapshot) bool
+}
+
+// DispatchPolicy is implemented by policies whose chat settings may ask for
+// a turn of their own, with no incoming message (the idle trigger). It is
+// optional: without it, only messages start turns.
+type DispatchPolicy interface {
+	// NeedsDispatch reports a turn's instruction when the chat's settings
+	// should start one after a message that woke no trigger, given the
+	// message count since the Agent's last reply.
+	NeedsDispatch(conversation.IncomingMessage, agent.ConfigSnapshot, int) (string, bool)
 }
 
 // CommandPermissionFactsProvider is implemented by policies that can resolve
@@ -278,17 +305,23 @@ func (handler *Dispatcher) processBatch(
 	if err != nil {
 		return err
 	}
-	for _, message := range messages {
-		if err := handler.policy.AuthorizeInvocation(ctx, message, snapshot); err != nil {
-			return err
+	anchorMessage := messages[len(messages)-1]
+	key := agent.Key{TenantID: anchorMessage.TenantID, AccountID: anchorMessage.AccountID, ChatID: anchorMessage.ChatID}
+	// A dispatch turn (the idle trigger) has no incoming message of its own:
+	// only it skips the per-message policy check. It still runs through the
+	// same capability, command, and chat-context path as any other turn.
+	dispatchTurn := anchorMessage.SenderID.IsZero()
+	if !dispatchTurn {
+		for _, message := range messages {
+			if err := handler.policy.AuthorizeInvocation(ctx, &message, snapshot); err != nil {
+				return err
+			}
 		}
 	}
 	capabilities, err := handler.policy.ModelCapabilities(snapshot.Permission)
 	if err != nil {
 		return err
 	}
-	anchorMessage := messages[len(messages)-1]
-	key := agent.Key{TenantID: anchorMessage.TenantID, AccountID: anchorMessage.AccountID, ChatID: anchorMessage.ChatID}
 	if handler.options.Subagent != nil && handler.options.Subagent.Enabled(ctx, key) {
 		capabilities = capabilities.With(agent.CapabilitySubagent)
 	}
@@ -315,6 +348,18 @@ func (handler *Dispatcher) processBatch(
 			}
 		}
 	}
+	if dispatchTurn {
+		// The idle turn joins the conversation on its own; it has no message
+		// to mark read or quote.
+		if observedChat == nil {
+			chat, readErr := currentAgent.ReadChatContext(ctx)
+			if readErr != nil {
+				return readErr
+			}
+			observedChat = &chat
+		}
+		observedChat.Idle = true
+	}
 	handler.options.Events.ObserveAgentTriggered(anchorMessage, uint32(len(messages)), chatName)
 	for _, message := range messages {
 		_ = handler.options.Activity.MarkRead(ctx, key, message.ID)
@@ -339,9 +384,24 @@ func (handler *Dispatcher) processBatch(
 			return err
 		}
 	}
-	anchor, err := invocationFromMessage(anchorMessage, snapshot.Version, capabilities, commandNames)
-	if err != nil {
-		return err
+	var anchor agent.Invocation
+	if dispatchTurn {
+		// The idle turn has no message of its own: what arrives is the turn's
+		// instruction, and the <idle_trigger> block tells the model so.
+		anchor = agent.Invocation{
+			ID: anchorMessage.InvocationID, Cause: agent.CauseIdleTrigger,
+			Causation:     agent.CausationRef{Kind: agent.CausationRequest, ID: anchorMessage.CausationID},
+			Input:         []agent.ContentPart{agent.TextPart{Text: anchorMessage.Text}},
+			Capabilities:  capabilities,
+			Commands:      append([]string(nil), commandNames...),
+			PolicyVersion: snapshot.Version,
+			RequestedAt:   anchorMessage.OccurredAt,
+		}
+	} else {
+		anchor, err = invocationFromMessage(anchorMessage, snapshot.Version, capabilities, commandNames)
+		if err != nil {
+			return err
+		}
 	}
 	anchor.Stickers = handler.stickerNames(ctx, key)
 	started := time.Now()
@@ -349,6 +409,12 @@ func (handler *Dispatcher) processBatch(
 	result, err = currentAgent.InvokeWith(ctx, anchor, snapshot, observedChat)
 	if err == nil && result.Delivery == agent.DeliverySucceeded {
 		handler.options.Events.ObserveAgentSucceeded(anchorMessage, result, time.Since(started), chatName)
+		if anchorMessage.ChatKind == conversation.ChatGroup {
+			// The chat's idle count starts over: the Agent has spoken.
+			if resetErr := handler.store.ResetIdleCount(ctx, key); resetErr != nil && ctx.Err() == nil {
+				handler.options.Report(resetErr)
+			}
+		}
 	}
 	return err
 }

@@ -11,6 +11,38 @@ import (
 	"github.com/Chomosuke9/WazzapAgent-Go/internal/mention"
 )
 
+// MaxDispatchTextBytes bounds the instruction an IdleTrigger carries.
+const MaxDispatchTextBytes = 4 * 1024
+
+// DispatchCandidate is an Agent turn a chat's settings ask for on their own,
+// with no incoming message: the idle trigger. LoadedAt makes claiming it
+// idempotent, the way ProviderMessageID does for a WhatsApp message.
+type DispatchCandidate struct {
+	TenantID   identity.TenantID
+	AccountID  identity.AccountID
+	ChatID     identity.ChatID
+	Kind       ChatKind
+	LoadedAt   time.Time
+	OccurredAt time.Time
+	Text       string
+}
+
+func (candidate DispatchCandidate) Validate() error {
+	if candidate.TenantID.IsZero() || candidate.AccountID.IsZero() || candidate.ChatID.IsZero() {
+		return fmt.Errorf("tenant, account, and chat IDs are required")
+	}
+	if candidate.Kind != ChatDirect && candidate.Kind != ChatGroup {
+		return fmt.Errorf("chat kind is invalid")
+	}
+	if candidate.LoadedAt.IsZero() || candidate.OccurredAt.IsZero() || candidate.OccurredAt.After(candidate.LoadedAt) {
+		return fmt.Errorf("load and occurrence times are required and in order")
+	}
+	if candidate.Text == "" || !utf8.ValidString(candidate.Text) || len(candidate.Text) > MaxDispatchTextBytes {
+		return fmt.Errorf("text must be non-empty valid UTF-8 within %d bytes", MaxDispatchTextBytes)
+	}
+	return nil
+}
+
 const MaxTextBytes = 32 * 1024
 const MaxMentions = mention.MaxBindings
 const MaxRawQuotedMessageBytes = 1024 * 1024

@@ -313,6 +313,20 @@ func (dispatcher *Dispatcher) runTask(ctx context.Context, task ScheduledTask) e
 	})
 }
 
+// runIdleTurn answers a dispatch the chat's settings asked for (the idle
+// trigger). Like a task it has no sender, and the turn adds the
+// <idle_trigger> block so the model knows nobody addressed it.
+func (dispatcher *Dispatcher) runIdleTurn(ctx context.Context, key agent.Key, message conversation.IncomingMessage) error {
+	_, err := dispatcher.runSystemTurnWith(ctx, key, agent.Invocation{
+		ID:          message.InvocationID,
+		Cause:       agent.CauseIdleTrigger,
+		Causation:   agent.CausationRef{Kind: agent.CausationRequest, ID: message.CausationID},
+		Input:       []agent.ContentPart{agent.TextPart{Text: message.Text}},
+		RequestedAt: message.OccurredAt,
+	}, func(chat *agent.ChatContext, _ *agent.Invocation) { chat.Idle = true })
+	return err
+}
+
 // runSystemTurn runs a turn that has no sender (a task or a direct request).
 // The caller supplies the invocation's identity and text; the chat's config,
 // permissions, commands, and stickers are read here.
@@ -383,7 +397,15 @@ func (dispatcher *Dispatcher) runSystemTurnWith(ctx context.Context, key agent.K
 		defer cancel()
 		_ = dispatcher.options.Activity.SetComposing(pauseCtx, key, false)
 	}()
-	return currentAgent.InvokeWith(ctx, invocation, snapshot, observedChat)
+	result, err = currentAgent.InvokeWith(ctx, invocation, snapshot, observedChat)
+	if err == nil && result.Delivery == agent.DeliverySucceeded {
+		// The chat's idle count starts over: the Agent has spoken.
+		if resetErr := dispatcher.store.ResetIdleCount(ctx, key); resetErr != nil && ctx.Err() == nil {
+			dispatcher.options.Report(resetErr)
+		}
+		dispatcher.options.Events.ObserveAgentReplied(key)
+	}
+	return result, err
 }
 
 // SubagentTurn tells the model a sub-agent task finished: text is the

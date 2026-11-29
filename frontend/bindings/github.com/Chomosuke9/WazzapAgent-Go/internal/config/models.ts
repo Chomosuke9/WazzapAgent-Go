@@ -11,4 +11,6 @@ export interface ChatDefaults {
     "triggerNameRegex": boolean;
     "triggerNamePattern": string;
     "triggerSmart": boolean;
+    "triggerIdleMin": number;
+    "triggerIdleMax": number;
 }

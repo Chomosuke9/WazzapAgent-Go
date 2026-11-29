@@ -18,6 +18,7 @@ const (
 	MaxTriggerPatternBytes               = 512
 	MaxSmartRulesBytes                   = 2000
 	MaxSmartRules                        = 10
+	MaxIdleTriggerMessages               = 1000
 	MaxOutputTokens                      = 65_536
 )
 
@@ -66,6 +67,39 @@ type TriggerConfig struct {
 	// describes the message: a match wakes the Agent, whose memory note for
 	// the rule says what to do.
 	SmartRules string
+	// IdleMin and IdleMax, when both are above zero, make the Agent chime in
+	// on its own: after IdleMin group messages since its last reply it gets a
+	// rising chance to join, and at IdleMax it always does. IdleMax alone is
+	// an exact count. Zero switches it off. The running count is kept by the
+	// inbound dispatcher, not here.
+	IdleMin int
+	IdleMax int
+}
+
+// IdleTrigger returns the idle trigger as a (min, max) range, or ok=false
+// when it is off.
+func (triggers TriggerConfig) IdleTrigger() (min, max int, ok bool) {
+	if triggers.IdleMin <= 0 || triggers.IdleMax <= 0 {
+		return 0, 0, false
+	}
+	return triggers.IdleMin, triggers.IdleMax, true
+}
+
+// IdleDue reports whether a chat with count messages since the bot's last
+// reply should chime in, given the chance roll. It returns the effective
+// count for logging. The chance rises as count approaches max, so the Agent
+// joins sooner in a chat that keeps talking past min.
+func (triggers TriggerConfig) IdleDue(count int, roll float64) (bool, int) {
+	min, max, ok := triggers.IdleTrigger()
+	if !ok || count < min {
+		return false, count
+	}
+	switch {
+	case min == max, count >= max:
+		return true, max
+	default:
+		return roll < 1.0/float64(max-count+1), count
+	}
 }
 
 // SmartRuleList returns the non-empty smart rules in order.
@@ -89,6 +123,10 @@ func (triggers TriggerConfig) Validate() error {
 	}
 	if !utf8.ValidString(triggers.SmartRules) || len(triggers.SmartRules) > MaxSmartRulesBytes || len(triggers.SmartRuleList()) > MaxSmartRules {
 		return Errorf(ErrorInvalidArgument, "validate trigger config", "smart rules must be valid UTF-8, at most %d rules and %d bytes", MaxSmartRules, MaxSmartRulesBytes)
+	}
+	if triggers.IdleMin < 0 || triggers.IdleMax < 0 || (triggers.IdleMin == 0) != (triggers.IdleMax == 0) ||
+		triggers.IdleMax < triggers.IdleMin || triggers.IdleMax > MaxIdleTriggerMessages {
+		return Errorf(ErrorInvalidArgument, "validate trigger config", "idle trigger must be an off switch or a range from 1 to %d messages", MaxIdleTriggerMessages)
 	}
 	if triggers.NameRegex {
 		if triggers.Name && strings.TrimSpace(triggers.NamePattern) == "" {
@@ -238,6 +276,7 @@ func (config *Config) SetPermission(ctx context.Context, expected ConfigVersion,
 	return config.Update(ctx, expected, func(values *ConfigValues) { values.Permission = value })
 }
 
+// SetTriggers commits triggers at version expected.
 func (config *Config) SetTriggers(ctx context.Context, expected ConfigVersion, value TriggerConfig) (ConfigSnapshot, error) {
 	return config.Update(ctx, expected, func(values *ConfigValues) { values.Triggers = value })
 }

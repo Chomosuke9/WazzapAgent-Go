@@ -34,6 +34,9 @@ export function ChatSettings({ chatID, isGroup }: { chatID: string; isGroup: boo
   // Typed fields are drafts until their own button saves them.
   const [pattern, setPattern] = useState("");
   const [newRule, setNewRule] = useState("");
+  const [idleMode, setIdleMode] = useState("off");
+  const [idleMin, setIdleMin] = useState("10");
+  const [idleMax, setIdleMax] = useState("20");
   const [instructions, setInstructions] = useState("");
   const [instructionsMode, setInstructionsMode] = useState("append");
 
@@ -47,6 +50,10 @@ export function ChatSettings({ chatID, isGroup }: { chatID: string; isGroup: boo
         setSettings(result);
         setPattern(result.triggerNamePattern);
         setNewRule("");
+        // An exact count is shown as "exactly"; otherwise a range.
+        setIdleMode(result.triggerIdleMax <= 0 ? "off" : result.triggerIdleMin === result.triggerIdleMax ? "exactly" : "range");
+        if (result.triggerIdleMin > 0) setIdleMin(String(result.triggerIdleMin));
+        if (result.triggerIdleMax > 0) setIdleMax(String(result.triggerIdleMax));
         setInstructions(result.promptOverrideText);
         setInstructionsMode(result.promptOverrideMode || "append");
       })
@@ -77,6 +84,8 @@ export function ChatSettings({ chatID, isGroup }: { chatID: string; isGroup: boo
         triggerNamePattern: next.triggerNamePattern,
         triggerSmart: next.triggerSmart,
         triggerSmartRules: next.triggerSmartRules,
+        triggerIdleMin: next.triggerIdleMin,
+        triggerIdleMax: next.triggerIdleMax,
       });
       setSettings(updated);
       setNotice({ error: false, text: done });
@@ -100,6 +109,17 @@ export function ChatSettings({ chatID, isGroup }: { chatID: string; isGroup: boo
     if (!rule) return;
     if (await save({ triggerSmart: true, triggerSmartRules: [...rules, rule].join("\n") }, "Rule added, and Smart is on.")) setNewRule("");
   };
+  // The idle draft maps to the stored (min, max): both zero is off, and an
+  // exact count sets min = max.
+  const idleValues = (): { triggerIdleMin: number; triggerIdleMax: number } | null => {
+    if (idleMode === "off") return { triggerIdleMin: 0, triggerIdleMax: 0 };
+    const min = Math.floor(Number(idleMin));
+    const max = idleMode === "exactly" ? min : Math.floor(Number(idleMax));
+    if (!Number.isFinite(min) || !Number.isFinite(max) || min < 1 || max < min) return null;
+    return { triggerIdleMin: min, triggerIdleMax: max };
+  };
+  const idleDraft = idleValues();
+  const idleChanged = idleDraft !== null && (idleDraft.triggerIdleMin !== settings.triggerIdleMin || idleDraft.triggerIdleMax !== settings.triggerIdleMax);
   const instructionsChanged = instructions !== settings.promptOverrideText
     || (instructions.trim() !== "" && instructionsMode !== (settings.promptOverrideMode || "append"));
 
@@ -132,6 +152,26 @@ export function ChatSettings({ chatID, isGroup }: { chatID: string; isGroup: boo
           <span><strong>Smart</strong><small>TypeSafe reads the other messages and wakes the Agent when one is meant for it, or matches a rule below.</small></span></label>
       </div>
       {settings.triggerSmart && typeSafeKeyMissing && <p className="setting-warning">Smart needs a TypeSafe API key. Add it in Settings under Model &amp; credentials; until then Smart never wakes the Agent.</p>}
+      <div className="setting-detail">
+        <label className="settings-field">Idle trigger: join the group without being asked
+          <select value={idleMode} disabled={saving} onChange={(event) => setIdleMode(event.target.value)}>
+            <option value="off">Off: the Agent only answers a trigger above</option>
+            <option value="exactly">After exactly n messages without a reply</option>
+            <option value="range">At a rising chance between min and max messages without a reply</option>
+          </select>
+          <small>Likelihood rises as messages accumulate up to the max, then always fires. In the chat: /trigger idle</small>
+        </label>
+        {idleMode !== "off" && <div className="setting-actions">
+          <label className="settings-field">Messages before joining{idleMode === "range" ? " (from)" : ""}
+            <input type="number" min={1} max={1000} value={idleMin} disabled={saving} onChange={(event) => setIdleMin(event.target.value)} />
+          </label>
+          {idleMode === "range" && <label className="settings-field">Utmost
+            <input type="number" min={1} max={1000} value={idleMax} disabled={saving} onChange={(event) => setIdleMax(event.target.value)} />
+          </label>}
+          <button type="button" className="secondary-button setting-primary" disabled={saving || !idleChanged}
+            onClick={() => { const values = idleValues(); if (values) void save(values, "Idle trigger saved."); }}>Save idle trigger</button>
+        </div>}
+      </div>
     </section>}
 
     {isGroup && <section className="chat-settings-section">

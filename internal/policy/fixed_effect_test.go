@@ -48,21 +48,21 @@ func TestFixedGateUsesPerChatInvocationTriggers(t *testing.T) {
 	permission := agent.PermissionConfig{PolicyID: policyID, Revision: 1}
 	message := fixedInvocationMessage(t, key, conversation.ChatGroup, "hey VIVY please help")
 
-	if err := gate.AuthorizeInvocation(context.Background(), message, agent.ConfigSnapshot{Version: 1, Permission: permission}); err == nil {
+	if err := gate.AuthorizeInvocation(context.Background(), &message, agent.ConfigSnapshot{Version: 1, Permission: permission}); err == nil {
 		t.Fatal("group message without an enabled trigger was accepted")
 	}
 	triggers := agent.TriggerConfig{Name: true}
-	if err := gate.AuthorizeInvocation(context.Background(), message, agent.ConfigSnapshot{Version: 1, Permission: permission, Triggers: triggers}); err != nil {
+	if err := gate.AuthorizeInvocation(context.Background(), &message, agent.ConfigSnapshot{Version: 1, Permission: permission, Triggers: triggers}); err != nil {
 		t.Fatalf("assistant-name trigger was denied: %v", err)
 	}
 	triggers = agent.TriggerConfig{Name: true, NameRegex: true, NamePattern: `(?i)help$`}
 	message.Text = "Vivy, HELP"
-	if err := gate.AuthorizeInvocation(context.Background(), message, agent.ConfigSnapshot{Version: 1, Permission: permission, Triggers: triggers}); err != nil {
+	if err := gate.AuthorizeInvocation(context.Background(), &message, agent.ConfigSnapshot{Version: 1, Permission: permission, Triggers: triggers}); err != nil {
 		t.Fatalf("custom regex trigger was denied: %v", err)
 	}
 	triggers = agent.TriggerConfig{Name: true, NameRegex: true, NamePattern: `^Vivy`}
 	message.Text = conversation.PlaceholderImage + " Vivy, what is this?"
-	if err := gate.AuthorizeInvocation(context.Background(), message, agent.ConfigSnapshot{Version: 1, Permission: permission, Triggers: triggers}); err != nil {
+	if err := gate.AuthorizeInvocation(context.Background(), &message, agent.ConfigSnapshot{Version: 1, Permission: permission, Triggers: triggers}); err != nil {
 		t.Fatalf("anchored trigger did not match an image caption: %v", err)
 	}
 	imageGate, err := policy.NewFixedGate(policyID, 1, &fixedConfigReader{}, fixedChatAccess{}, &fixedAuthority{}, "Image", true)
@@ -70,11 +70,11 @@ func TestFixedGateUsesPerChatInvocationTriggers(t *testing.T) {
 		t.Fatal(err)
 	}
 	message.Text = conversation.PlaceholderImage
-	if err := imageGate.AuthorizeInvocation(context.Background(), message, agent.ConfigSnapshot{Version: 1, Permission: permission, Triggers: agent.TriggerConfig{Name: true}}); err == nil {
+	if err := imageGate.AuthorizeInvocation(context.Background(), &message, agent.ConfigSnapshot{Version: 1, Permission: permission, Triggers: agent.TriggerConfig{Name: true}}); err == nil {
 		t.Fatal("a media placeholder matched the assistant-name trigger")
 	}
 	message.ChatKind = conversation.ChatDirect
-	if err := gate.AuthorizeInvocation(context.Background(), message, agent.ConfigSnapshot{Version: 1, Permission: permission}); err != nil {
+	if err := gate.AuthorizeInvocation(context.Background(), &message, agent.ConfigSnapshot{Version: 1, Permission: permission}); err != nil {
 		t.Fatalf("direct chat was incorrectly gated by group triggers: %v", err)
 	}
 }
@@ -106,7 +106,7 @@ func TestFixedGateSkipsAndRemembersAFailedJudgment(t *testing.T) {
 		t.Fatal("an unjudged group message should need judgment")
 	}
 	for range 3 {
-		if err := gate.AuthorizeInvocation(context.Background(), message, smart); err == nil {
+		if err := gate.AuthorizeInvocation(context.Background(), &message, smart); err == nil {
 			t.Fatal("a failed judgment admitted the message")
 		}
 	}
@@ -129,16 +129,16 @@ func TestFixedGateSmartTriggerAsksJudgeOnceForUnmatchedGroupMessages(t *testing.
 	smart := agent.ConfigSnapshot{Version: 1, Permission: permission, Triggers: agent.TriggerConfig{Smart: true}}
 	message := fixedInvocationMessage(t, key, conversation.ChatGroup, "the big one please")
 
-	if err := gate.AuthorizeInvocation(context.Background(), message, smart); err == nil {
+	if err := gate.AuthorizeInvocation(context.Background(), &message, smart); err == nil {
 		t.Fatal("smart trigger matched without a judge")
 	}
 	judge := &fakeJudge{addressed: true}
 	gate.SetResponseJudge(judge)
-	if err := gate.AuthorizeInvocation(context.Background(), message, agent.ConfigSnapshot{Version: 1, Permission: permission}); err == nil || judge.calls != 0 {
+	if err := gate.AuthorizeInvocation(context.Background(), &message, agent.ConfigSnapshot{Version: 1, Permission: permission}); err == nil || judge.calls != 0 {
 		t.Fatalf("judge ran with the smart trigger off: err=%v calls=%d", err, judge.calls)
 	}
 	for range 2 {
-		if err := gate.AuthorizeInvocation(context.Background(), message, smart); err != nil {
+		if err := gate.AuthorizeInvocation(context.Background(), &message, smart); err != nil {
 			t.Fatalf("judged-addressed message was denied: %v", err)
 		}
 	}
@@ -148,12 +148,12 @@ func TestFixedGateSmartTriggerAsksJudgeOnceForUnmatchedGroupMessages(t *testing.
 	mentioned := fixedInvocationMessage(t, key, conversation.ChatGroup, "hi")
 	mentioned.MentionsBot = true
 	smart.Triggers.Mention = true
-	if err := gate.AuthorizeInvocation(context.Background(), mentioned, smart); err != nil || judge.calls != 1 {
+	if err := gate.AuthorizeInvocation(context.Background(), &mentioned, smart); err != nil || judge.calls != 1 {
 		t.Fatalf("a mention should skip the judge: err=%v calls=%d", err, judge.calls)
 	}
 	judge.addressed = false
 	other := fixedInvocationMessage(t, key, conversation.ChatGroup, "see you tomorrow")
-	if err := gate.AuthorizeInvocation(context.Background(), other, smart); err == nil {
+	if err := gate.AuthorizeInvocation(context.Background(), &other, smart); err == nil {
 		t.Fatal("judged-not-addressed message was accepted")
 	}
 }

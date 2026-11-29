@@ -29,6 +29,10 @@ func (store *InboundStore) ClaimBatch(
 	}
 	first := batch[0]
 	for _, message := range batch {
+		// A dispatch turn (the idle trigger) has no sender of its own.
+		if message.SenderID.IsZero() {
+			continue
+		}
 		if err := message.Validate(); err != nil {
 			return nil, nil, agent.NewError(agent.ErrorInvalidArgument, "claim message batch", err)
 		}
@@ -114,8 +118,10 @@ func (store *InboundStore) ClaimBatch(
 			}
 			continue
 		}
-		if err := refreshMessagePolicy(ctx, tx, &message); err != nil {
-			return nil, nil, err
+		if !message.SenderID.IsZero() {
+			if err := refreshMessagePolicy(ctx, tx, &message); err != nil {
+				return nil, nil, err
+			}
 		}
 		claimed = append(claimed, message)
 	}

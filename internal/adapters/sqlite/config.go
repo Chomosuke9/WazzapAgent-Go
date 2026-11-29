@@ -41,12 +41,14 @@ func (store *ConfigStore) LoadOrCreate(ctx context.Context, key agent.Key, defau
         tenant_id, account_id, chat_id, version, provider_id, model,
         max_output_tokens, prompt, prompt_override_mode, prompt_override_text,
 		policy_id, policy_revision, model_capabilities, moderation_level,
-		trigger_mention, trigger_name, trigger_reply, trigger_name_regex, trigger_name_pattern, trigger_smart, trigger_smart_rules, updated_at_ms
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		trigger_mention, trigger_name, trigger_reply, trigger_name_regex, trigger_name_pattern, trigger_smart, trigger_smart_rules,
+		trigger_idle_min, trigger_idle_max, updated_at_ms
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		key.TenantID.String(), key.AccountID.String(), key.ChatID.String(), uint64(agent.InitialConfigVersion),
 		defaults.Model.ProviderID.String(), defaults.Model.Model, defaults.Model.MaxOutputTokens, defaults.Prompt,
 		mode, text, defaults.Permission.PolicyID.String(), defaults.Permission.Revision, "[]", uint8(defaults.Permission.ModerationLevel),
 		boolInt(defaults.Triggers.Mention), boolInt(defaults.Triggers.Name), boolInt(defaults.Triggers.Reply), boolInt(defaults.Triggers.NameRegex), defaults.Triggers.NamePattern, boolInt(defaults.Triggers.Smart), defaults.Triggers.SmartRules,
+		defaults.Triggers.IdleMin, defaults.Triggers.IdleMax,
 		store.clock.Now().UnixMilli(),
 	)
 	if err != nil {
@@ -98,11 +100,13 @@ func (store *ConfigStore) CompareAndSwap(
         provider_id = ?, model = ?, max_output_tokens = ?, prompt = ?,
         prompt_override_mode = ?, prompt_override_text = ?,
 		policy_id = ?, policy_revision = ?, model_capabilities = '[]', moderation_level = ?,
-		trigger_mention = ?, trigger_name = ?, trigger_reply = ?, trigger_name_regex = ?, trigger_name_pattern = ?, trigger_smart = ?, trigger_smart_rules = ?, updated_at_ms = ?
+		trigger_mention = ?, trigger_name = ?, trigger_reply = ?, trigger_name_regex = ?, trigger_name_pattern = ?, trigger_smart = ?, trigger_smart_rules = ?,
+		trigger_idle_min = ?, trigger_idle_max = ?, updated_at_ms = ?
       WHERE tenant_id = ? AND account_id = ? AND chat_id = ? AND version = ?`,
 		values.Model.ProviderID.String(), values.Model.Model, values.Model.MaxOutputTokens, values.Prompt,
 		mode, text, values.Permission.PolicyID.String(), values.Permission.Revision, uint8(values.Permission.ModerationLevel),
-		boolInt(values.Triggers.Mention), boolInt(values.Triggers.Name), boolInt(values.Triggers.Reply), boolInt(values.Triggers.NameRegex), values.Triggers.NamePattern, boolInt(values.Triggers.Smart), values.Triggers.SmartRules, store.clock.Now().UnixMilli(),
+		boolInt(values.Triggers.Mention), boolInt(values.Triggers.Name), boolInt(values.Triggers.Reply), boolInt(values.Triggers.NameRegex), values.Triggers.NamePattern, boolInt(values.Triggers.Smart), values.Triggers.SmartRules,
+		values.Triggers.IdleMin, values.Triggers.IdleMax, store.clock.Now().UnixMilli(),
 		key.TenantID.String(), key.AccountID.String(), key.ChatID.String(), uint64(expected),
 	)
 	if err != nil {
@@ -254,6 +258,8 @@ func (store *ConfigStore) ResetAccountChatSettings(
 			{"trigger_name_pattern", defaults.Triggers.NamePattern},
 			{"trigger_smart", boolInt(defaults.Triggers.Smart)},
 			{"trigger_smart_rules", defaults.Triggers.SmartRules},
+			{"trigger_idle_min", defaults.Triggers.IdleMin},
+			{"trigger_idle_max", defaults.Triggers.IdleMax},
 		}
 		changed := make([]string, 0, len(triggerValues))
 		for _, item := range triggerValues {
@@ -329,14 +335,18 @@ func loadConfig(ctx context.Context, query configQuerier, key agent.Key) (agent.
 		triggerPattern  string
 		triggerSmart    int
 		smartRules      string
+		idleMin         int
+		idleMax         int
 	)
 	err := query.QueryRowContext(ctx, `SELECT version, provider_id, model, max_output_tokens,
         prompt, prompt_override_mode, prompt_override_text, policy_id, policy_revision, moderation_level,
-		trigger_mention, trigger_name, trigger_reply, trigger_name_regex, trigger_name_pattern, trigger_smart, trigger_smart_rules
+		trigger_mention, trigger_name, trigger_reply, trigger_name_regex, trigger_name_pattern, trigger_smart, trigger_smart_rules,
+		trigger_idle_min, trigger_idle_max
       FROM agent_configs WHERE tenant_id = ? AND account_id = ? AND chat_id = ?`,
 		key.TenantID.String(), key.AccountID.String(), key.ChatID.String(),
 	).Scan(&version, &providerValue, &model, &maxOutputTokens, &prompt, &overrideMode, &overrideText, &policyValue, &policyRevision, &moderationLevel,
-		&triggerMention, &triggerName, &triggerReply, &triggerRegex, &triggerPattern, &triggerSmart, &smartRules)
+		&triggerMention, &triggerName, &triggerReply, &triggerRegex, &triggerPattern, &triggerSmart, &smartRules,
+		&idleMin, &idleMax)
 	if errors.Is(err, sql.ErrNoRows) {
 		return agent.ConfigSnapshot{}, agent.NewError(agent.ErrorNotFound, "load agent config", errors.New("config does not exist"))
 	}
@@ -375,6 +385,7 @@ func loadConfig(ctx context.Context, query configQuerier, key agent.Key) (agent.
 		Triggers: agent.TriggerConfig{
 			Mention: triggerMention != 0, Name: triggerName != 0, Reply: triggerReply != 0,
 			NameRegex: triggerRegex != 0, NamePattern: triggerPattern, Smart: triggerSmart != 0, SmartRules: smartRules,
+			IdleMin: idleMin, IdleMax: idleMax,
 		},
 	}, nil
 }

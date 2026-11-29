@@ -1028,11 +1028,12 @@ func newFixtureAtPath(
 	for _, apply := range tune {
 		apply(&dispatcherOptions, &defaults)
 	}
+	chatContextReader := staticChatContextReader{kind: fixtureChatKind}
 	contextBuilder, _ := agent.NewDeterministicContextBuilder(agent.DefaultMaxContextBytes, "Vivy")
 	factory := agent.FactoryFunc(func(ctx context.Context, key agent.Key) (*agent.Agent, error) {
 		return agent.New(ctx, key, agent.Dependencies{
 			Defaults: defaults, ConfigStore: store.Configs(), HistoryStore: store.History(), Turns: store.Turns(),
-			Context: contextBuilder, ChatContext: staticChatContextReader{}, HistoryWindow: agent.DefaultHistoryWindow, Model: model,
+			Context: contextBuilder, ChatContext: chatContextReader, HistoryWindow: agent.DefaultHistoryWindow, Model: model,
 			Responses: dispatcher, Clock: agent.SystemClock{},
 		})
 	})
@@ -1130,9 +1131,18 @@ type staticChatAuthority struct {
 	chats policy.HumanAccessReader
 }
 
-type staticChatContextReader struct{}
+// fixtureChatKind is the chat kind the fixture's chat context reports.
+// Tests run one at a time, so a group test can set it for its fixture.
+var fixtureChatKind string
 
-func (staticChatContextReader) ReadChatContext(context.Context, agent.Key) (agent.ChatContext, error) {
+type staticChatContextReader struct {
+	kind string
+}
+
+func (reader staticChatContextReader) ReadChatContext(context.Context, agent.Key) (agent.ChatContext, error) {
+	if reader.kind != "" {
+		return agent.ChatContext{Kind: reader.kind}, nil
+	}
 	return agent.ChatContext{Kind: "private"}, nil
 }
 

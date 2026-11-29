@@ -50,7 +50,7 @@ func (store *TurnStore) Claim(ctx context.Context, request agent.ClaimTurnReques
 		return agent.TurnClaim{}, storageError("load turn claim", err)
 	}
 	if !row.claimed {
-		if !matchesPreclaimedInbound(row, request) {
+		if !matchesPreclaimedInbound(row, request) && !matchesPreclaimedDispatch(row, request) {
 			return agent.TurnClaim{}, agent.NewError(agent.ErrorConflict, "claim received turn", errors.New("invocation does not match durable inbound message"))
 		}
 		arguments := []any{uint64(request.Invocation.PolicyVersion), uint8(agent.TurnGenerating), request.Now.UnixMilli()}
@@ -572,7 +572,7 @@ type turnRow struct {
 	causationID        string
 	participantID      sql.NullString
 	senderRef          sql.NullString
-	senderName         string
+	senderName         sql.NullString
 	inputText          string
 	occurredAt         int64
 	generationAttempts int64
@@ -615,11 +615,22 @@ func matchesPreclaimedInbound(row turnRow, request agent.ClaimTurnRequest) bool 
 		invocation.Causation.Kind != agent.CausationMessage || row.causationID != invocation.Causation.ID.String() ||
 		invocation.Sender == nil || !row.participantID.Valid || !row.senderRef.Valid ||
 		row.participantID.String != invocation.Sender.ParticipantID.String() ||
-		row.senderRef.String != invocation.Sender.Ref.String() || row.senderName != invocation.Sender.DisplayName ||
+		row.senderRef.String != invocation.Sender.Ref.String() || row.senderName.String != invocation.Sender.DisplayName ||
 		row.inputText != flattenText(invocation.Input) || row.occurredAt != invocation.RequestedAt.UnixMilli() {
 		return false
 	}
 	return true
+}
+
+// matchesPreclaimedDispatch is matchesPreclaimedInbound for an idle-trigger
+// turn: the event was recorded by ClaimDispatch, so it has no sender.
+func matchesPreclaimedDispatch(row turnRow, request agent.ClaimTurnRequest) bool {
+	invocation := request.Invocation
+	return row.providerMessageID.Valid && invocation.Cause == agent.CauseIdleTrigger &&
+		int64(invocation.Cause) == row.invocationCause && int64(invocation.Causation.Kind) == row.causationKind &&
+		invocation.Causation.Kind == agent.CausationRequest && row.causationID == invocation.Causation.ID.String() &&
+		invocation.Sender == nil && !row.participantID.Valid && !row.senderRef.Valid &&
+		row.inputText == flattenText(invocation.Input) && row.occurredAt == invocation.RequestedAt.UnixMilli()
 }
 
 func insertInvocation(ctx context.Context, tx *sql.Tx, request agent.ClaimTurnRequest) (turnRow, error) {

@@ -384,3 +384,69 @@ func TestTranscriptTimesUseTheBotsTimeZone(t *testing.T) {
 		t.Fatalf("entry without a location = %q", got)
 	}
 }
+
+func TestIdleTurnHasNoMessageOfItsOwnAndCarriesTheIdleBlock(t *testing.T) {
+	builder, err := NewDeterministicContextBuilder(DefaultMaxContextBytes, "Vivy")
+	if err != nil {
+		t.Fatalf("create builder: %v", err)
+	}
+	providerID, _ := identity.ParseProviderID("openai-compatible")
+	policyID, _ := identity.ParsePolicyID("part2-chat-gate.v1")
+	participantID, _ := identity.ParseParticipantID("018f0000-0000-7000-8000-000000000001")
+	senderRef, _ := identity.ParseSenderRef("012345")
+	previousInvocation, _ := identity.ParseInvocationID("018f0000-0000-7000-8000-000000000002")
+	idleInvocation, _ := identity.ParseInvocationID("018f0000-0000-7000-8000-000000000003")
+	messageID, _ := identity.ParseMessageID("018f0000-0000-7000-8000-000000000004")
+	idleMessage, _ := identity.ParseMessageID("018f0000-0000-7000-8000-000000000005")
+	cause, _ := identity.ParseCausationID("018f0000-0000-7000-8000-000000000006")
+	now := time.Unix(1_700_000_000, 0).UTC()
+	history := []HistoryEntry{
+		{
+			Sequence: 4, MessageID: messageID, InvocationID: previousInvocation,
+			Causation: CausationRef{Kind: CausationMessage, ID: cause},
+			Role:      HistoryUser, Sender: &SenderContext{ParticipantID: participantID, Ref: senderRef, DisplayName: "Alice"},
+			Content: []ContentPart{TextPart{Text: "halo semua"}}, CreatedAt: now,
+		},
+		{
+			Sequence: 5, MessageID: idleMessage, InvocationID: idleInvocation,
+			Causation: CausationRef{Kind: CausationRequest, ID: cause},
+			Role:      HistorySystem, Content: []ContentPart{TextPart{Text: IdleInstruction}},
+			CreatedAt: now.Add(time.Second),
+		},
+	}
+	messages, err := builder.Build(ContextBuildRequest{
+		Chat: ChatContext{Kind: "group", Name: "Tim", Idle: true},
+		Config: ConfigSnapshot{
+			Version: 2,
+			Model:   ModelConfig{ProviderID: providerID, Model: "model", MaxOutputTokens: 100},
+			Prompt:  "base", Permission: PermissionConfig{PolicyID: policyID, Revision: 1},
+		},
+		History: history, CurrentInvocationID: idleInvocation,
+	})
+	if err != nil {
+		t.Fatalf("build idle context: %v", err)
+	}
+	var idleBlock, transcript string
+	for _, message := range messages {
+		switch message.Provenance {
+		case ProvenanceIdle:
+			idleBlock = message.Content
+		case ProvenanceHistoryTranscript:
+			transcript = message.Content
+		}
+	}
+	if !strings.HasPrefix(idleBlock, "<idle_trigger>\n") || !strings.HasSuffix(idleBlock, "\n</idle_trigger>") {
+		t.Fatalf("idle block = %q", idleBlock)
+	}
+	// The transcript carries the chat's messages, and not the idle trigger's
+	// own system turn rendered as a fake chat entry.
+	if !strings.Contains(transcript, "Alice 【012345】: halo semua") {
+		t.Fatalf("transcript lost the chat's messages: %q", transcript)
+	}
+	if strings.Contains(transcript, IdleInstruction) {
+		t.Fatalf("the idle instruction was also rendered as a chat entry: %q", transcript)
+	}
+	if err := ValidateModelMessages(messages); err != nil {
+		t.Fatalf("idle context does not validate: %v", err)
+	}
+}
