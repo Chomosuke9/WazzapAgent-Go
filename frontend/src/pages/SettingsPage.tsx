@@ -211,11 +211,6 @@ export function SettingsPage() {
           <label><input type="checkbox" checked={draft.chatDefaults.triggerReply} onChange={(event) => updateChatDefault("triggerReply", event.target.checked)} /> Reply to a bot message</label>
           <label><input type="checkbox" checked={draft.chatDefaults.triggerSmart} onChange={(event) => updateChatDefault("triggerSmart", event.target.checked)} /> Smart (needs a TypeSafe API key)</label>
         </div></div>
-        <div className="wide"><span>Idle trigger for new chats</span><div className="trigger-options">
-          <label><span>After</span><input type="number" min={0} max={1000} value={draft.chatDefaults.triggerIdleMin} onChange={(event) => updateChatDefault("triggerIdleMin", Math.max(0, Math.floor(Number(event.target.value) || 0)))} /> messages</label>
-          <label><span>up to</span><input type="number" min={0} max={1000} value={draft.chatDefaults.triggerIdleMax} onChange={(event) => updateChatDefault("triggerIdleMax", Math.max(0, Math.floor(Number(event.target.value) || 0)))} /></label>
-          <small>Both zero leaves it off. When equal, the Agent always joins after that many messages with no reply. In a chat: /trigger idle</small>
-        </div></div>
         {draft.chatDefaults.triggerName && <label className="wide"><input type="checkbox" checked={draft.chatDefaults.triggerNameRegex} onChange={(event) => updateChatDefault("triggerNameRegex", event.target.checked)} /> Use a custom regex for the name trigger</label>}
         {draft.chatDefaults.triggerName && draft.chatDefaults.triggerNameRegex && <label className="wide"><span>Regex pattern</span><input value={draft.chatDefaults.triggerNamePattern} maxLength={512} onChange={(event) => updateChatDefault("triggerNamePattern", event.target.value)} /></label>}
         <label><span>Custom instructions mode</span><select value={draft.chatDefaults.promptMode} onChange={(event) => updateChatDefault("promptMode", event.target.value)}><option value="append">Append to main instructions</option><option value="replace">Replace main instructions</option></select></label>
@@ -231,6 +226,8 @@ export function SettingsPage() {
         <label><span>Provider ID</span><input value={draft.llmProviderID} onChange={(event) => update("llmProviderID", event.target.value)} /></label>
         <label><span>Fallback API base URL</span><input value={draft.fallbackEndpoint} onChange={(event) => update("fallbackEndpoint", event.target.value)} /></label>
         <p className="muted small wide">Enter a base URL such as https://api.example.com/v1. The app adds /chat/completions automatically. A full chat-completions URL is also accepted.</p>
+        <label className="wide"><input type="checkbox" checked={draft.visionEnabled} onChange={(event) => update("visionEnabled", event.target.checked)} /> Vision: let the model see images</label>
+        <p className="muted small wide">Turn this off for a model that cannot read images: images are then never sent to it, only their text markers, and the Agent is told it cannot see. With Meta AI as the sub-agent, the Agent asks Meta AI to look at an image instead.</p>
         <label><span>Primary API key {draft.llmAPIKeyConfigured ? "(saved)" : ""}</span><input type="password" placeholder="Leave blank to keep the current value" value={primarySecret} onChange={(event) => { setPrimarySecret(event.target.value); setSaved(false); }} /></label>
         <label><span>Fallback API key {draft.fallbackAPIKeyConfigured ? "(saved)" : ""}</span><input type="password" placeholder="Leave blank to keep the current value" value={fallbackSecret} onChange={(event) => { setFallbackSecret(event.target.value); setSaved(false); }} /></label>
         <label><span>LangSmith API key {draft.langSmithAPIKeyConfigured ? "(saved)" : ""}</span><input type="password" placeholder="Leave blank to keep the current value" value={langSmithSecret} onChange={(event) => { setLangSmithSecret(event.target.value); setSaved(false); }} /></label>

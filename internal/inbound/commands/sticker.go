@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/Chomosuke9/WazzapAgent-Go/internal/agent"
@@ -17,6 +18,7 @@ func init() {
 		// command target; see <chat_settings> in the system prompt.
 		Permission: "public",
 		Description: "Turns an image, GIF, video or sticker into a sticker. Send it with the caption /sticker, or reply to it with /sticker. Add meme text with /sticker top text#bottom text. " +
+			"A video with sound becomes a sticker with sound. " +
 			"The AI runs it with the media's message as the command target.",
 		Run: runSticker,
 	})
@@ -40,7 +42,18 @@ func runSticker(ctx context.Context, c *command.Context) error {
 	if err != nil {
 		return c.Reply(ctx, sticker.Problem(err))
 	}
-	return c.SendSticker(ctx, sticker.Sticker{WebP: made.WebP, Animated: made.Animated})
+	value := sticker.Sticker{WebP: made.WebP, Animated: made.Animated}
+	// A GIF arrives as a video too, marked Animated; it never has sound.
+	if media.Kind == command.MediaVideo && !media.Animated {
+		if value.Audio, err = sticker.AudioFromVideo(ctx, media.Data); err != nil {
+			if ctx.Err() != nil {
+				return err
+			}
+			// Still a good sticker without its sound.
+			slog.WarnContext(ctx, "sticker sound could not be made; sending it without", "error", err)
+		}
+	}
+	return c.SendSticker(ctx, value)
 }
 
 // parseStickerText splits "/sticker top#bottom" meme text. Without "#" the

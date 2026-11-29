@@ -104,8 +104,6 @@ export interface SaveWhatsAppChatSettingsRequestDTO {
     "triggerNamePattern": string;
     "triggerSmart": boolean;
     "triggerSmartRules": string;
-    "triggerIdleMin": number;
-    "triggerIdleMax": number;
 }
 
 export interface ScheduleWhatsAppBroadcastRequestDTO {
@@ -169,6 +167,7 @@ export interface SettingsValuesDTO {
     "llmModel": string;
     "llmProviderID": string;
     "fallbackEndpoint": string;
+    "visionEnabled": boolean;
     "typeSafeEndpoint": string;
     "typeSafeModel": string;
     "directInvokeAddress": string;
@@ -282,8 +281,6 @@ export interface WhatsAppChatSettingsDTO {
     "triggerNamePattern": string;
     "triggerSmart": boolean;
     "triggerSmartRules": string;
-    "triggerIdleMin": number;
-    "triggerIdleMax": number;
 }
 
 /**

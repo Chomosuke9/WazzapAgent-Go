@@ -30,27 +30,18 @@ func videoFrames(ctx context.Context, data []byte) (animation, error) {
 	if err != nil {
 		return animation{}, ErrFFmpegMissing
 	}
-	// MP4 files often keep their index at the end, so ffmpeg needs a
-	// seekable file rather than a pipe.
-	input, err := os.CreateTemp("", "wazzapagent-sticker-*")
+	input, err := videoFile(data)
 	if err != nil {
-		return animation{}, fmt.Errorf("create video temp file: %w", err)
+		return animation{}, err
 	}
-	defer os.Remove(input.Name())
-	if _, err := input.Write(data); err != nil {
-		_ = input.Close()
-		return animation{}, fmt.Errorf("write video temp file: %w", err)
-	}
-	if err := input.Close(); err != nil {
-		return animation{}, fmt.Errorf("write video temp file: %w", err)
-	}
+	defer os.Remove(input)
 
 	size := strconv.Itoa(Size)
 	filter := "fps=" + strconv.Itoa(videoFPS) +
 		",scale=" + size + ":" + size + ":force_original_aspect_ratio=decrease" +
 		",format=rgba,pad=" + size + ":" + size + ":(ow-iw)/2:(oh-ih)/2:color=black@0"
 	cmd := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
-		"-t", strconv.Itoa(MaxVideoSeconds), "-i", input.Name(), "-an", "-vf", filter,
+		"-t", strconv.Itoa(MaxVideoSeconds), "-i", input, "-an", "-vf", filter,
 		"-frames:v", strconv.Itoa(MaxFrames), "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1")
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -81,6 +72,24 @@ func videoFrames(ctx context.Context, data []byte) (animation, error) {
 	}
 	result.area = opaqueBounds(result.frames[0].(*image.RGBA))
 	return result, nil
+}
+
+// videoFile writes a video to a temp file the caller removes. MP4 files often
+// keep their index at the end, so ffmpeg needs a seekable file, not a pipe.
+func videoFile(data []byte) (string, error) {
+	file, err := os.CreateTemp("", "wazzapagent-sticker-*")
+	if err != nil {
+		return "", fmt.Errorf("create video temp file: %w", err)
+	}
+	_, err = file.Write(data)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(file.Name())
+		return "", fmt.Errorf("write video temp file: %w", err)
+	}
+	return file.Name(), nil
 }
 
 // opaqueBounds is the smallest rectangle holding every non-transparent pixel:

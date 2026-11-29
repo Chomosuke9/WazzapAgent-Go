@@ -44,6 +44,7 @@ const (
 	defaultTypeSafeEndpoint       = "https://api.typesafe.ai/v1/systemone"
 	defaultTypeSafeModel          = "jev-latest"
 	defaultWhatsAppEnabled        = true
+	defaultVisionEnabled          = true
 	defaultPairingOutput          = "terminal"
 	maxShutdownTimeout            = 5 * time.Minute
 	maxResponseBytes              = 16 * 1024
@@ -62,6 +63,7 @@ type Snapshot struct {
 	shutdownTimeout      time.Duration
 	whatsAppEnabled      bool
 	agentEnabled         bool
+	visionEnabled        bool
 	tenantID             identity.TenantID
 	accountID            identity.AccountID
 	ownerAddress         string
@@ -215,6 +217,9 @@ func SettingsFromEnv(lookup LookupEnv) (Settings, error) {
 	if settings.AgentEnabled, err = parseBool(lookup, "WAZZAP_AGENT_ENABLED", settings.WhatsAppEnabled); err != nil {
 		return Settings{}, err
 	}
+	if settings.VisionEnabled, err = parseBool(lookup, "WAZZAP_VISION_ENABLED", defaultVisionEnabled); err != nil {
+		return Settings{}, err
+	}
 	if settings.Subagent.EnabledDefault, err = parseBool(lookup, "SUBAGENT_ENABLED_DEFAULT", false); err != nil {
 		return Settings{}, err
 	}
@@ -290,6 +295,7 @@ func (snapshot Snapshot) LogFormat() string                  { return snapshot.l
 func (snapshot Snapshot) ShutdownTimeout() time.Duration     { return snapshot.shutdownTimeout }
 func (snapshot Snapshot) WhatsAppEnabled() bool              { return snapshot.whatsAppEnabled }
 func (snapshot Snapshot) AgentEnabled() bool                 { return snapshot.agentEnabled }
+func (snapshot Snapshot) VisionEnabled() bool                { return snapshot.visionEnabled }
 func (snapshot Snapshot) TenantID() identity.TenantID        { return snapshot.tenantID }
 func (snapshot Snapshot) AccountID() identity.AccountID      { return snapshot.accountID }
 func (snapshot Snapshot) OwnerAddress() string               { return snapshot.ownerAddress }
@@ -357,6 +363,7 @@ func (snapshot Snapshot) Redacted() map[string]any {
 		"shutdown_timeout":        snapshot.shutdownTimeout.String(),
 		"whatsapp_enabled":        snapshot.whatsAppEnabled,
 		"agent_enabled":           snapshot.agentEnabled,
+		"vision_enabled":          snapshot.visionEnabled,
 		"tenant_configured":       !snapshot.tenantID.IsZero(),
 		"account_configured":      !snapshot.accountID.IsZero(),
 		"owner_configured":        snapshot.ownerAddress != "",

@@ -38,6 +38,39 @@ func TestChatDefaultsPersistAndReachRuntime(t *testing.T) {
 	}
 }
 
+func TestVisionIsOnUnlessTurnedOff(t *testing.T) {
+	// Settings saved before the toggle existed have no value for it.
+	legacy := DefaultSettings()
+	if err := json.Unmarshal([]byte(`{"BasePrompt":"legacy"}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if !legacy.VisionEnabled {
+		t.Fatal("legacy settings turned vision off")
+	}
+	for value, want := range map[string]bool{"": true, "true": true, "false": false} {
+		values := enabledRuntimeValues(t.TempDir())
+		if value != "" {
+			values["WAZZAP_VISION_ENABLED"] = value
+		}
+		settings, err := SettingsFromEnv(mapLookup(values))
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := SnapshotFromSettings(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snapshot.VisionEnabled() != want {
+			t.Fatalf("WAZZAP_VISION_ENABLED=%q: vision = %v", value, snapshot.VisionEnabled())
+		}
+	}
+	values := enabledRuntimeValues(t.TempDir())
+	values["WAZZAP_VISION_ENABLED"] = "maybe"
+	if _, err := SettingsFromEnv(mapLookup(values)); err == nil {
+		t.Fatal("an invalid WAZZAP_VISION_ENABLED was accepted")
+	}
+}
+
 func TestChatDefaultsRejectInvalidValues(t *testing.T) {
 	settings := DefaultSettings()
 	settings.ChatDefaults.TriggerName = true
@@ -149,7 +182,7 @@ func TestSettingsSchemaContainsAllPersistedAndRuntimeKeys(t *testing.T) {
 	want := []string{
 		"ASSISTANT_NAME", "WAZZAP_BASE_PROMPT", "WAZZAP_WHATSAPP_ENABLED", "WAZZAP_AGENT_ENABLED",
 		"WAZZAP_OWNER_JID", "WAZZAP_CHAT_ALLOWLIST", "WAZZAP_LLM_ENDPOINT", "WAZZAP_LLM_API_KEY",
-		"WAZZAP_LLM_MODEL", "WAZZAP_LLM_PROVIDER_ID", "WAZZAP_LLM_FALLBACK_ENDPOINT", "WAZZAP_LLM_FALLBACK_API_KEY",
+		"WAZZAP_LLM_MODEL", "WAZZAP_LLM_PROVIDER_ID", "WAZZAP_VISION_ENABLED", "WAZZAP_LLM_FALLBACK_ENDPOINT", "WAZZAP_LLM_FALLBACK_API_KEY",
 		"WAZZAP_LLM_TIMEOUT", "WAZZAP_LLM_CONCURRENCY", "WAZZAP_MAX_OUTPUT_TOKENS", "WAZZAP_MAX_RESPONSE_BYTES",
 		"WAZZAP_HISTORY_WINDOW", "WAZZAP_MAX_CONTEXT_BYTES", "WAZZAP_HISTORY_KEEP_LATEST", "WAZZAP_HISTORY_MAX_AGE",
 		"WAZZAP_INBOUND_QUEUE", "WAZZAP_INBOUND_WORKERS",

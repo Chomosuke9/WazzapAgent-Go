@@ -46,8 +46,12 @@ func currentBurst(entries []HistoryEntry) []HistoryEntry {
 // current burst's messages and, on the turn that delivers a sub-agent result,
 // the result's image files. An image in an older message is never sent again;
 // the model only reads its placeholder. An image that cannot be read is
-// skipped, so the turn still runs on the placeholder.
+// skipped, so the turn still runs on the placeholder. With vision off there
+// are none.
 func (agent *Agent) currentImages(ctx context.Context, entries []HistoryEntry, chat ChatContext) []ModelImage {
+	if agent.visionOff {
+		return nil
+	}
 	var images []ModelImage
 	if agent.images != nil {
 		for _, entry := range currentBurst(entries) {

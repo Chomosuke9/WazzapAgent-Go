@@ -414,10 +414,46 @@ func TestSubagentResultImagesReachTheModel(t *testing.T) {
 	}
 }
 
-type imageModel struct{ images [][]agent.ModelImage }
+func TestVisionOffSendsNoImages(t *testing.T) {
+	store := openStore(t)
+	model := &imageModel{}
+	deps := dependencies(store, model, sentDispatcher{store: store})
+	reader := &fakeImages{}
+	deps.Images, deps.VisionOff = reader, true
+	current, err := agent.New(context.Background(), newKey(t), deps)
+	if err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	chat := agent.ChatContext{Kind: "private", Subagent: &agent.SubagentContext{
+		Backend:      agent.SubagentMetaAI,
+		ResultImages: []agent.ModelImage{{Label: "Sub-agent output file cat.png:", Mime: "image/png", Data: []byte("png")}},
+	}}
+	if _, err := current.InvokeWith(context.Background(), newInvocation(t, agent.InitialConfigVersion, "【image】 what is this?"), snapshotOf(t, current), &chat); err != nil {
+		t.Fatalf("image invoke: %v", err)
+	}
+	if len(model.images) != 1 || len(model.images[0]) != 0 || reader.calls != 0 {
+		t.Fatalf("images = %#v, reads = %d", model.images, reader.calls)
+	}
+	if request := model.last; !request.VisionOff || request.SubagentBackend != agent.SubagentMetaAI {
+		t.Fatalf("request vision off = %v, backend = %v", request.VisionOff, request.SubagentBackend)
+	}
+	told := false
+	for _, message := range model.last.Messages {
+		told = told || strings.Contains(message.Content, "Meta AI is your eyes")
+	}
+	if !told {
+		t.Fatalf("the model was not told to look through Meta AI: %#v", model.last.Messages)
+	}
+}
+
+type imageModel struct {
+	images [][]agent.ModelImage
+	last   agent.ModelRequest
+}
 
 func (model *imageModel) Generate(_ context.Context, request agent.ModelRequest) (agent.ModelResult, error) {
 	model.images = append(model.images, request.Images)
+	model.last = request
 	return agent.ModelResult{Text: "reply"}, nil
 }
 

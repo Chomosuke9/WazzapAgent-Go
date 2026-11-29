@@ -7,7 +7,7 @@ import (
 
 func TestRenderSystemPolicyRendersNameAndLeavesDateForEachRequest(t *testing.T) {
 	rendered := RenderSystemPolicy("Wazzap")
-	for _, value := range []string{"The assistant is Wazzap", "Today's date: {{current_date}}", "@Wazzap (Bot)"} {
+	for _, value := range []string{"The assistant is Wazzap", "Today's date: {{current_date}}", "{{vision}}", "@Wazzap (Bot)"} {
 		if !strings.Contains(rendered, value) {
 			t.Fatalf("rendered policy lacks %q", value)
 		}

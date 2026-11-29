@@ -30,6 +30,8 @@ type ContextBuildRequest struct {
 	Chat                ChatContext
 	History             []HistoryEntry
 	CurrentInvocationID identity.InvocationID
+	// VisionOff is set when the model cannot see images.
+	VisionOff bool
 }
 
 // ChatContext is the provider-neutral, read-only chat metadata shown to the
@@ -51,9 +53,6 @@ type ChatContext struct {
 	// Subagent is set for chats whose sub-agent is on; it adds the
 	// <subagent> block to the model's context.
 	Subagent *SubagentContext
-	// Idle asks the model to join the conversation on its own: it adds the
-	// <idle_trigger> block, and the turn has no message of its own.
-	Idle bool
 }
 
 func (chat ChatContext) location() *time.Location {
@@ -159,13 +158,7 @@ func (builder *DeterministicContextBuilder) Build(request ContextBuildRequest) (
 	if request.Chat.Subagent != nil {
 		messages = append(messages, ModelMessage{
 			Role: ModelUser, Provenance: ProvenanceSubagent,
-			Content: formatSubagentContext(*request.Chat.Subagent, request.History, builder.assistantName),
-		})
-	}
-	if request.Chat.Idle {
-		messages = append(messages, ModelMessage{
-			Role: ModelUser, Provenance: ProvenanceIdle,
-			Content: formatIdleContext(),
+			Content: formatSubagentContext(*request.Chat.Subagent, request.History, builder.assistantName, request.VisionOff),
 		})
 	}
 	type builtHistoryEntry struct {
@@ -192,26 +185,18 @@ func (builder *DeterministicContextBuilder) Build(request ContextBuildRequest) (
 			}
 			currentFound = true
 		}
-		// The idle trigger's turn has no message of its own; its instruction
-		// is the <idle_trigger> block.
-		skipCurrent := current && request.Chat.Idle
-		if !skipCurrent {
-			rendered, err := serializeHistoryEntry(entry, mentionNames, builder.assistantName, request.Chat.location())
-			if err != nil {
-				return nil, err
-			}
-			historyEntries = append(historyEntries, builtHistoryEntry{
-				rendered: rendered, invocationID: entry.InvocationID, current: current, role: entry.Role,
-			})
+		rendered, err := serializeHistoryEntry(entry, mentionNames, builder.assistantName, request.Chat.location())
+		if err != nil {
+			return nil, err
 		}
+		historyEntries = append(historyEntries, builtHistoryEntry{
+			rendered: rendered, invocationID: entry.InvocationID, current: current, role: entry.Role,
+		})
 	}
-	if !currentFound && !request.Chat.Idle {
+	if !currentFound {
 		return nil, NewError(ErrorIntegrityFailure, "build model context", fmt.Errorf("current user history is missing"))
 	}
-	if request.Chat.Idle && !currentFound {
-		return nil, NewError(ErrorIntegrityFailure, "build model context", fmt.Errorf("idle turn has no history entry"))
-	}
-	if len(historyEntries) > 0 && !historyEntries[len(historyEntries)-1].current && !request.Chat.Idle {
+	if len(historyEntries) == 0 || !historyEntries[len(historyEntries)-1].current {
 		return nil, NewError(ErrorConflict, "build model context", fmt.Errorf("newer chat context exists; retry in chat order"))
 	}
 	for {
@@ -610,7 +595,6 @@ func ValidateModelMessages(messages []ModelMessage) error {
 	chatInformationCount := 0
 	chatStateCount := 0
 	subagentCount := 0
-	idleCount := 0
 	historyTranscriptCount := 0
 	promptPhase := true
 	for _, message := range messages {
@@ -655,12 +639,6 @@ func ValidateModelMessages(messages []ModelMessage) error {
 			valid = message.Role == ModelUser && historyTranscriptCount == 0 && currentCount == 0 &&
 				strings.HasPrefix(message.Content, "<subagent>\n")
 			promptPhase = false
-		case ProvenanceIdle:
-			idleCount++
-			valid = message.Role == ModelUser && historyTranscriptCount == 0 && currentCount == 0 &&
-				strings.HasPrefix(message.Content, "<idle_trigger>\n") &&
-				strings.HasSuffix(message.Content, "\n</idle_trigger>")
-			promptPhase = false
 		case ProvenanceHistorySystem:
 			promptPhase = false
 			valid = message.Role == ModelSystem
@@ -693,7 +671,7 @@ func ValidateModelMessages(messages []ModelMessage) error {
 	} else if currentCount != 1 || last != ProvenanceCurrentUser {
 		return NewError(ErrorInvalidArgument, "validate model messages", fmt.Errorf("current user message must be last"))
 	}
-	if basePromptCount > 1 || overrideCount > 1 || chatInformationCount > 1 || chatStateCount > 1 || subagentCount > 1 || idleCount > 1 {
+	if basePromptCount > 1 || overrideCount > 1 || chatInformationCount > 1 || chatStateCount > 1 || subagentCount > 1 {
 		return NewError(ErrorInvalidArgument, "validate model messages", fmt.Errorf("model prompts must not be duplicated"))
 	}
 	return nil

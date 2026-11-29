@@ -229,6 +229,7 @@ func (client *Client) messages(request agent.ModelRequest) ([]completionMessage,
 	// The date is filled in per request so a long-running bot never tells the
 	// model the day it was started.
 	systemContent := strings.ReplaceAll(client.systemPolicy, "{{current_date}}", client.now().Format("02 Jan 2006"))
+	systemContent = strings.ReplaceAll(systemContent, "{{vision}}", visionPolicy(request))
 	additionalPromptCount := strings.Count(systemContent, "{{additional_prompt}}")
 	if additionalPromptCount > 1 {
 		return nil, nil, agent.NewError(agent.ErrorIntegrityFailure, "build model request", fmt.Errorf("system policy has duplicate additional prompt placeholders"))
@@ -266,6 +267,19 @@ func (client *Client) messages(request agent.ModelRequest) ([]completionMessage,
 	// The images belong to the current messages, which end the transcript.
 	messages[len(messages)-1].Images = request.Images
 	return messages, tools, nil
+}
+
+// visionPolicy fills the system policy's {{vision}} placeholder, right after
+// its rule about media the model cannot see. It is empty while vision is on.
+func visionPolicy(request agent.ModelRequest) string {
+	if !request.VisionOff {
+		return ""
+	}
+	policy := " You have no vision: you never see an image or sticker yourself, in any message."
+	if request.SubagentBackend == agent.SubagentMetaAI && request.Capabilities.Has(agent.CapabilitySubagent) {
+		policy += " Your sub-agent is Meta AI, which can see: when a reply depends on what an image or sticker shows, call `execute_subtask` with that message's ID in `context_msg_ids` and answer from Meta AI's report, instead of saying you can't see it."
+	}
+	return policy
 }
 
 type completionRequest struct {

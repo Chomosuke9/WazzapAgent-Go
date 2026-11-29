@@ -95,3 +95,38 @@ func TestImagesAreNotRetriedOnOtherFailures(t *testing.T) {
 		t.Fatalf("err = %v, requests = %d", err, len(*bodies))
 	}
 }
+
+func TestSystemPolicySaysWhenTheModelHasNoVision(t *testing.T) {
+	client, request, _ := imageServer(t, 0)
+	client.systemPolicy = "never claim to have viewed it.{{vision}}"
+	system := func() string {
+		t.Helper()
+		messages, _, err := client.messages(request)
+		if err != nil {
+			t.Fatalf("build messages: %v", err)
+		}
+		return messages[0].Content
+	}
+	request.SubagentBackend = agent.SubagentMetaAI
+	withSubagent, err := agent.NewCapabilitySet(agent.CapabilitySubagent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Capabilities = withSubagent
+	if got := system(); got != "never claim to have viewed it." {
+		t.Fatalf("vision on: %q", got)
+	}
+	request.VisionOff = true
+	if got := system(); !strings.Contains(got, "You have no vision") || !strings.Contains(got, "Your sub-agent is Meta AI") || strings.Contains(got, "{{") {
+		t.Fatalf("vision off with Meta AI: %q", got)
+	}
+	request.SubagentBackend = agent.SubagentService
+	if got := system(); !strings.Contains(got, "You have no vision") || strings.Contains(got, "Meta AI") {
+		t.Fatalf("vision off with the service: %q", got)
+	}
+	// The chat's sub-agent is off: execute_subtask is not offered.
+	request.SubagentBackend, request.Capabilities = agent.SubagentMetaAI, agent.CapabilitySet{}
+	if got := system(); !strings.Contains(got, "You have no vision") || strings.Contains(got, "Meta AI") {
+		t.Fatalf("vision off with the sub-agent off: %q", got)
+	}
+}

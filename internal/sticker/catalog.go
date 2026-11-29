@@ -22,6 +22,9 @@ type Sticker struct {
 	WebP     []byte
 	Animated bool
 	Lottie   []byte
+	// Audio, when set, makes it an audio sticker: it plays with WebP. The
+	// catalog does not store it.
+	Audio *Audio
 }
 
 // Catalog is each chat's named sticker collection. Names are unique per chat.

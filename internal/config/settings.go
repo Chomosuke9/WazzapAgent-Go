@@ -20,11 +20,6 @@ type ChatDefaults struct {
 	TriggerNameRegex   bool   `json:"triggerNameRegex"`
 	TriggerNamePattern string `json:"triggerNamePattern"`
 	TriggerSmart       bool   `json:"triggerSmart"`
-	// TriggerIdleMin and TriggerIdleMax set the idle trigger for new chats:
-	// after TriggerIdleMin group messages with no reply the Agent may chime
-	// in, and at TriggerIdleMax it always does. Both zero means off.
-	TriggerIdleMin int `json:"triggerIdleMin"`
-	TriggerIdleMax int `json:"triggerIdleMax"`
 }
 
 func DefaultChatDefaults() ChatDefaults {
@@ -32,11 +27,7 @@ func DefaultChatDefaults() ChatDefaults {
 }
 
 func (defaults ChatDefaults) Triggers() agent.TriggerConfig {
-	return agent.TriggerConfig{
-		Mention: defaults.TriggerMention, Name: defaults.TriggerName, Reply: defaults.TriggerReply,
-		NameRegex: defaults.TriggerNameRegex, NamePattern: defaults.TriggerNamePattern, Smart: defaults.TriggerSmart,
-		IdleMin: defaults.TriggerIdleMin, IdleMax: defaults.TriggerIdleMax,
-	}
+	return agent.TriggerConfig{Mention: defaults.TriggerMention, Name: defaults.TriggerName, Reply: defaults.TriggerReply, NameRegex: defaults.TriggerNameRegex, NamePattern: defaults.TriggerNamePattern, Smart: defaults.TriggerSmart}
 }
 
 func (defaults ChatDefaults) PromptOverride() *agent.PromptOverride {
@@ -84,6 +75,10 @@ type Settings struct {
 	LLMProviderID    string
 	FallbackEndpoint string
 	FallbackAPIKey   string
+	// VisionEnabled lets the model see images. Off, every image stays a text
+	// placeholder and the model is told it cannot see; with Meta AI as the
+	// sub-agent it is told to have Meta AI look instead.
+	VisionEnabled bool
 
 	LLMTimeout       time.Duration
 	LLMConcurrency   uint32
@@ -217,7 +212,8 @@ func DefaultSettings() Settings {
 		ShutdownTimeout: defaultShutdownTimeout,
 		WhatsAppEnabled: defaultWhatsAppEnabled, AgentEnabled: defaultWhatsAppEnabled,
 		LLMProviderID: defaultProviderID, PolicyID: defaultPolicyID, PolicyRevision: 1,
-		LLMTimeout: defaultLLMTimeout, LLMConcurrency: defaultLLMConcurrency,
+		VisionEnabled: defaultVisionEnabled,
+		LLMTimeout:    defaultLLMTimeout, LLMConcurrency: defaultLLMConcurrency,
 		MaxOutputTokens: defaultMaxOutputTokens, MaxResponseBytes: defaultMaxResponseBytes,
 		InboundQueue: defaultInboundQueue, InboundWorkers: defaultInboundWorkers,
 		MessageDebounce: defaultMessageDebounce, MessageBurstCap: defaultMessageBurstCap,
@@ -383,7 +379,7 @@ func SnapshotFromSettings(settings Settings) (Snapshot, error) {
 		langsmithAPIKey: settings.LangSmithAPIKey, typesafeAPIKey: strings.TrimSpace(settings.TypeSafeAPIKey), llmModel: strings.TrimSpace(settings.LLMModel),
 		typesafeEndpoint: nonempty(strings.TrimSpace(settings.TypeSafeEndpoint), defaultTypeSafeEndpoint),
 		typesafeModel:    nonempty(strings.TrimSpace(settings.TypeSafeModel), defaultTypeSafeModel),
-		llmProviderID:    providerID, llmTimeout: settings.LLMTimeout, llmConcurrency: settings.LLMConcurrency,
+		llmProviderID:    providerID, visionEnabled: settings.VisionEnabled, llmTimeout: settings.LLMTimeout, llmConcurrency: settings.LLMConcurrency,
 		maxOutputTokens: settings.MaxOutputTokens, maxResponseBytes: settings.MaxResponseBytes,
 		basePrompt: settings.BasePrompt, policyID: policyID, policyRevision: settings.PolicyRevision,
 		chatDefaults: settings.ChatDefaults,
@@ -459,6 +455,7 @@ func SettingsSchema() []FieldDescriptor {
 		{Key: "WAZZAP_WHATSAPP_ENABLED", Group: "activation", Kind: FieldBool, Default: "true"}, {Key: "WAZZAP_AGENT_ENABLED", Group: "activation", Kind: FieldBool, Default: "true"},
 		{Key: "WAZZAP_OWNER_JID", Group: "access", Kind: FieldString}, {Key: "WAZZAP_CHAT_ALLOWLIST", Group: "access", Kind: FieldString},
 		{Key: "WAZZAP_LLM_ENDPOINT", Group: "provider", Kind: FieldString}, {Key: "WAZZAP_LLM_API_KEY", Group: "provider", Kind: FieldSecret, Sensitive: true}, {Key: "WAZZAP_LLM_MODEL", Group: "provider", Kind: FieldString}, {Key: "WAZZAP_LLM_PROVIDER_ID", Group: "provider", Kind: FieldString, Default: defaultProviderID},
+		{Key: "WAZZAP_VISION_ENABLED", Group: "provider", Kind: FieldBool, Default: "true"},
 		{Key: "WAZZAP_LLM_FALLBACK_ENDPOINT", Group: "fallback", Kind: FieldString}, {Key: "WAZZAP_LLM_FALLBACK_API_KEY", Group: "fallback", Kind: FieldSecret, Sensitive: true},
 		{Key: "WAZZAP_LLM_TIMEOUT", Group: "limits", Kind: FieldDuration, Default: defaultLLMTimeout.String()}, {Key: "WAZZAP_LLM_CONCURRENCY", Group: "limits", Kind: FieldUint, Default: fmt.Sprint(defaultLLMConcurrency)}, {Key: "WAZZAP_MAX_OUTPUT_TOKENS", Group: "limits", Kind: FieldUint, Default: fmt.Sprint(defaultMaxOutputTokens)}, {Key: "WAZZAP_MAX_RESPONSE_BYTES", Group: "limits", Kind: FieldUint, Default: fmt.Sprint(defaultMaxResponseBytes)},
 		{Key: "WAZZAP_HISTORY_WINDOW", Group: "context", Kind: FieldUint, Default: fmt.Sprint(defaultHistoryWindow)}, {Key: "WAZZAP_MAX_CONTEXT_BYTES", Group: "context", Kind: FieldUint, Default: fmt.Sprint(defaultMaxContextBytes)}, {Key: "WAZZAP_HISTORY_KEEP_LATEST", Group: "retention", Kind: FieldUint, Default: fmt.Sprint(defaultHistoryKeepLatest)}, {Key: "WAZZAP_HISTORY_MAX_AGE", Group: "retention", Kind: FieldDuration, Default: defaultHistoryMaxAge.String()},

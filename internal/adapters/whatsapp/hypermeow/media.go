@@ -277,7 +277,7 @@ func (adapter *Adapter) sendSticker(ctx context.Context, key agent.Key, value st
 		if err != nil {
 			return nil, nativeEffectError(sendCtx, "upload WhatsApp sticker", err)
 		}
-		return &waE2E.Message{StickerMessage: &waE2E.StickerMessage{
+		message := &waE2E.StickerMessage{
 			URL:           proto.String(uploaded.URL),
 			DirectPath:    proto.String(uploaded.DirectPath),
 			MediaKey:      uploaded.MediaKey,
@@ -289,7 +289,15 @@ func (adapter *Adapter) sendSticker(ctx context.Context, key agent.Key, value st
 			Height:        proto.Uint32(sticker.Size),
 			IsAnimated:    proto.Bool(value.Animated),
 			ContextInfo:   contextInfo,
-		}, MessageContextInfo: association}, nil
+		}
+		if value.Audio != nil && !reaction {
+			sound, err := adapter.client.Upload(sendCtx, value.Audio.Opus, whatsmeow.MediaAudio)
+			if err != nil {
+				return nil, nativeEffectError(sendCtx, "upload WhatsApp sticker sound", err)
+			}
+			return audioStickerMessage(message, audioOf(sound, value.Audio, time.Now()), time.Now())
+		}
+		return &waE2E.Message{StickerMessage: message, MessageContextInfo: association}, nil
 	})
 	if err == nil && adapter.stickers != nil {
 		// The sticker is already sent: failing now would send it again, so a

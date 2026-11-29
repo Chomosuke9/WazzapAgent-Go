@@ -67,10 +67,11 @@ Steering / correction (re-using the sub-agent's live memory):
 
 // metaAISubagentRules tells the model when to delegate to Meta AI and,
 // above all, what it cannot do, so it never promises a file or a code run.
+// {{own_sight}} says whether the model can see images itself.
 const metaAISubagentRules = `<subagent>
 SUB-AGENT is ALLOWED, and it is Meta AI. Use ` + "`execute_subtask`" + ` for these three things:
 1. GENERATING AND EDITING IMAGES: drawing, illustrating or imagining a picture ("draw a cat astronaut", "make me a poster of...", "generate a logo idea"), or changing an image from this chat ("make the sky purple", "remove the background", "turn this photo into an anime drawing") — pass that image's ID.
-2. LOOKING AT IMAGES: describing, reading text in (OCR), identifying, or answering questions about an image or sticker someone sent in this chat. Images you receive with the current messages you can already see yourself; use the sub-agent when you need an image from earlier in the chat or a second, closer look.
+2. LOOKING AT IMAGES: describing, reading text in (OCR), identifying, or answering questions about an image or sticker someone sent in this chat. {{own_sight}}
 3. SEARCHING THE INTERNET: anything current or that you can't be sure of from your own knowledge — news, today's events, weather, prices and exchange rates, sports results, schedules, releases, what a company or person did recently, or checking a fact that may have changed. Don't answer these from memory and don't say "I don't know" or "I can't browse": ask Meta AI to search.
 
 Meta AI CANNOT:
@@ -88,6 +89,12 @@ Rules:
 - ` + "`high_quality`" + ` makes no difference for Meta AI; pass false.
 - To change a generated image, call ` + "`execute_subtask`" + ` again on the turn that delivers it with what to change (e.g. "Same picture, but make the cat orange"), or pass the generated image's ID as input.
 </subagent>`
+
+// The {{own_sight}} text of metaAISubagentRules, with vision on and off.
+const (
+	metaAIOwnSight   = "Images you receive with the current messages you can already see yourself; use the sub-agent when you need an image from earlier in the chat or a second, closer look."
+	metaAINoOwnSight = "You have NO vision yourself: you can't see any image or sticker, not even in the current messages, so Meta AI is your eyes. Whenever answering depends on what an image or sticker shows (someone asks about it, sends it as their question, or you would need to see it to reply sensibly), call `execute_subtask` with its ID instead of guessing, asking them to describe it, or saying you can't see images. Don't have every image looked at: skip those your reply doesn't depend on. An image Meta AI generates you can't see either; describe it only from its report and your request."
+)
 
 // subagentOffRules is the block for a chat whose sub-agent is off.
 const subagentOffRules = `<subagent>
@@ -125,13 +132,17 @@ func escapeSubagentBoundary(text string) string {
 	return subagentBoundary.ReplaceAllStringFunc(text, escapeTagDelimiters.Replace)
 }
 
-func formatSubagentContext(context SubagentContext, history []HistoryEntry, assistantName string) string {
+func formatSubagentContext(context SubagentContext, history []HistoryEntry, assistantName string, visionOff bool) string {
 	if context.Off {
 		return subagentOffRules
 	}
 	rules := subagentRules
 	if context.Backend == SubagentMetaAI {
-		rules = metaAISubagentRules
+		ownSight := metaAIOwnSight
+		if visionOff {
+			ownSight = metaAINoOwnSight
+		}
+		rules = strings.Replace(metaAISubagentRules, "{{own_sight}}", ownSight, 1)
 	}
 	blocks := []string{rules}
 	if status := strings.TrimSpace(context.Status); status != "" {

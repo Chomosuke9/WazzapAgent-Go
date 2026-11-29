@@ -2,6 +2,9 @@ package commands
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -95,6 +98,33 @@ func TestParseStickerText(t *testing.T) {
 	} {
 		if got := parseStickerText(args); got != want {
 			t.Errorf("parseStickerText(%q) = %#v, want %#v", args, got, want)
+		}
+	}
+}
+
+func TestStickerKeepsTheSoundOfVideosButNotGIFs(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg is not installed")
+	}
+	path := filepath.Join(t.TempDir(), "video.mp4")
+	if output, err := exec.Command(ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=10",
+		"-f", "lavfi", "-i", "sine", "-c:v", "mpeg4", "-c:a", "aac", "-t", "1", path).CombinedOutput(); err != nil {
+		t.Fatalf("make video: %v: %s", err, output)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gif := range []bool{false, true} {
+		stickers := &recordingStickers{}
+		replies, err := runStickerCommand(t, "/sticker", command.PermissionFacts{IsPrivate: true},
+			&command.Media{Kind: command.MediaVideo, Data: data, Animated: gif}, stickers)
+		if err != nil || len(replies.sent) != 0 || len(stickers.sent) != 1 {
+			t.Fatalf("gif=%v: err=%v replies=%q stickers=%d", gif, err, replies.sent, len(stickers.sent))
+		}
+		if hasSound := stickers.sent[0].Audio != nil; hasSound == gif || !stickers.sent[0].Animated {
+			t.Fatalf("gif=%v: has sound=%v animated=%v", gif, hasSound, stickers.sent[0].Animated)
 		}
 	}
 }

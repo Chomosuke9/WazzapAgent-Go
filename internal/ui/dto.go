@@ -30,6 +30,7 @@ type SettingsValuesDTO struct {
 	LLMModel         string `json:"llmModel"`
 	LLMProviderID    string `json:"llmProviderID"`
 	FallbackEndpoint string `json:"fallbackEndpoint"`
+	VisionEnabled    bool   `json:"visionEnabled"`
 	TypeSafeEndpoint string `json:"typeSafeEndpoint"`
 	TypeSafeModel    string `json:"typeSafeModel"`
 
@@ -276,6 +277,7 @@ func publicSettingsDTO(values config.PublicSettings) SettingsValuesDTO {
 		WhatsAppEnabled: settings.WhatsAppEnabled, AgentEnabled: settings.AgentEnabled,
 		OwnerJID: settings.OwnerJID, ChatAllowlist: append([]string(nil), settings.ChatAllowlist...),
 		LLMEndpoint: settings.LLMEndpoint, LLMModel: settings.LLMModel, LLMProviderID: settings.LLMProviderID,
+		VisionEnabled:    settings.VisionEnabled,
 		FallbackEndpoint: settings.FallbackEndpoint, TypeSafeEndpoint: settings.TypeSafeEndpoint, TypeSafeModel: settings.TypeSafeModel,
 		LLMTimeout: settings.LLMTimeout.String(), LLMConcurrency: settings.LLMConcurrency,
 		MaxOutputTokens: settings.MaxOutputTokens, MaxResponseBytes: settings.MaxResponseBytes,
@@ -393,6 +395,7 @@ func settingsFromDTO(values SettingsValuesDTO) (config.Settings, error) {
 	settings.OwnerJID, settings.ChatAllowlist = values.OwnerJID, append([]string(nil), values.ChatAllowlist...)
 	settings.LLMEndpoint, settings.LLMModel, settings.LLMProviderID = values.LLMEndpoint, values.LLMModel, values.LLMProviderID
 	settings.FallbackEndpoint, settings.TypeSafeEndpoint, settings.TypeSafeModel = values.FallbackEndpoint, values.TypeSafeEndpoint, values.TypeSafeModel
+	settings.VisionEnabled = values.VisionEnabled
 	settings.DirectInvokeAddress = values.DirectInvokeAddress
 	settings.Subagent.Backend = values.SubagentBackend
 	settings.Subagent.URL, settings.Subagent.WebhookAddress = values.SubagentURL, values.SubagentWebhookAddress

@@ -19,7 +19,10 @@ type Dependencies struct {
 	ChatContext  ChatContextReader
 	// Images, when set, lets the model see the images of the current
 	// messages. Without it every image stays a text placeholder.
-	Images        ImageReader
+	Images ImageReader
+	// VisionOff is set for a model that cannot see images: it is sent none,
+	// not even a sub-agent result's, and is told so.
+	VisionOff     bool
 	HistoryWindow uint32
 	Model         ModelInvoker
 	Responses     ResponseDispatcher
@@ -52,6 +55,7 @@ type Agent struct {
 	context       ContextBuilder
 	chatContext   ChatContextReader
 	images        ImageReader
+	visionOff     bool
 	historyWindow uint32
 	responses     ResponseDispatcher
 	effects       EffectDispatcher
@@ -96,6 +100,7 @@ func New(ctx context.Context, key Key, dependencies Dependencies) (*Agent, error
 		context:       dependencies.Context,
 		chatContext:   dependencies.ChatContext,
 		images:        dependencies.Images,
+		visionOff:     dependencies.VisionOff,
 		historyWindow: dependencies.HistoryWindow,
 		responses:     dependencies.Responses,
 		effects:       dependencies.Effects,
@@ -140,6 +145,7 @@ func (agent *Agent) BuildInput(ctx context.Context, version ConfigVersion, curre
 	}
 	messages, err := agent.context.Build(ContextBuildRequest{
 		Config: snapshot, Chat: chat, History: page.Entries, CurrentInvocationID: currentInvocationID,
+		VisionOff: agent.visionOff,
 	})
 	if err != nil {
 		return nil, NewError(ErrorIntegrityFailure, "build agent input", err)
@@ -260,6 +266,7 @@ func (agent *Agent) invoke(ctx context.Context, invocation Invocation, config *C
 	}
 	messages, err := agent.context.Build(ContextBuildRequest{
 		Config: snapshot, Chat: chat, History: page.Entries, CurrentInvocationID: invocation.ID,
+		VisionOff: agent.visionOff,
 	})
 	if err != nil {
 		wrappedErr := NewError(ErrorIntegrityFailure, "invoke agent", err)
@@ -279,6 +286,7 @@ func (agent *Agent) invoke(ctx context.Context, invocation Invocation, config *C
 		Stickers:         append([]string(nil), invocation.Stickers...),
 		ContextMessages:  contextMessageMap(page.Entries),
 		Images:           agent.currentImages(ctx, page.Entries, chat),
+		VisionOff:        agent.visionOff,
 	}
 	if chat.Subagent != nil {
 		request.SubagentBackend = chat.Subagent.Backend

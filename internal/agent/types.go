@@ -40,9 +40,6 @@ const (
 	CauseScheduledTask
 	CauseDirectRequest
 	CauseSubagentResult
-	// CauseIdleTrigger is an Agent turn the chat's idle trigger asked for, with
-	// no incoming message. Like a task it has no sender.
-	CauseIdleTrigger
 )
 
 type CausationKind uint8
@@ -199,9 +196,6 @@ const (
 	// the chat's running or finished sub-agent task, and the messages that
 	// carry a file. It is sent only to chats whose sub-agent is on.
 	ProvenanceSubagent
-	// ProvenanceIdle is the <idle_trigger> block: the instruction of a turn the
-	// chat's idle trigger started, so the model knows nobody addressed it.
-	ProvenanceIdle
 )
 
 type ModelMessage struct {
@@ -227,6 +221,9 @@ type ModelRequest struct {
 	// Images are the images of the current messages, oldest first. They go
 	// with the transcript; older messages' images are never sent.
 	Images []ModelImage
+	// VisionOff is set when the model cannot see images, so the system policy
+	// can tell it.
+	VisionOff bool
 	// SubagentBackend is what runs execute_subtask, which decides how the
 	// tool is described.
 	SubagentBackend SubagentBackend
@@ -362,7 +359,6 @@ func validateInvocation(key Key, invocation Invocation) error {
 		CauseScheduledTask:  CausationTask,
 		CauseDirectRequest:  CausationRequest,
 		CauseSubagentResult: CausationSubagent,
-		CauseIdleTrigger:    CausationRequest,
 	}[invocation.Cause]
 	if expectedKind == 0 || invocation.Causation.Kind != expectedKind {
 		return NewError(ErrorInvalidArgument, "validate invocation", fmt.Errorf("cause and causation kind do not match"))
@@ -371,7 +367,7 @@ func validateInvocation(key Key, invocation Invocation) error {
 		if invocation.Sender == nil || invocation.Sender.ParticipantID.IsZero() || invocation.Sender.Ref.IsZero() {
 			return NewError(ErrorInvalidArgument, "validate invocation", fmt.Errorf("inbound invocation requires trusted sender context"))
 		}
-	} else if invocation.Cause == CauseScheduledTask || invocation.Cause == CauseSubagentResult || invocation.Cause == CauseIdleTrigger {
+	} else if invocation.Cause == CauseScheduledTask || invocation.Cause == CauseSubagentResult {
 		if invocation.Sender != nil {
 			return NewError(ErrorInvalidArgument, "validate invocation", fmt.Errorf("system invocation must not carry sender context"))
 		}
