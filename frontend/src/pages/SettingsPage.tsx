@@ -211,6 +211,11 @@ export function SettingsPage() {
           <label><input type="checkbox" checked={draft.chatDefaults.triggerReply} onChange={(event) => updateChatDefault("triggerReply", event.target.checked)} /> Reply to a bot message</label>
           <label><input type="checkbox" checked={draft.chatDefaults.triggerSmart} onChange={(event) => updateChatDefault("triggerSmart", event.target.checked)} /> Smart (needs a TypeSafe API key)</label>
         </div></div>
+        <div className="wide"><span>Idle trigger for new chats</span><div className="trigger-options">
+          <label><span>After</span><input type="number" min={0} max={1000} value={draft.chatDefaults.triggerIdleMin} onChange={(event) => updateChatDefault("triggerIdleMin", Math.max(0, Math.floor(Number(event.target.value) || 0)))} /> messages</label>
+          <label><span>up to</span><input type="number" min={0} max={1000} value={draft.chatDefaults.triggerIdleMax} onChange={(event) => updateChatDefault("triggerIdleMax", Math.max(0, Math.floor(Number(event.target.value) || 0)))} /></label>
+          <small>Both zero leaves it off. When equal, the Agent always joins after that many messages with no reply. In a chat: /trigger idle</small>
+        </div></div>
         {draft.chatDefaults.triggerName && <label className="wide"><input type="checkbox" checked={draft.chatDefaults.triggerNameRegex} onChange={(event) => updateChatDefault("triggerNameRegex", event.target.checked)} /> Use a custom regex for the name trigger</label>}
         {draft.chatDefaults.triggerName && draft.chatDefaults.triggerNameRegex && <label className="wide"><span>Regex pattern</span><input value={draft.chatDefaults.triggerNamePattern} maxLength={512} onChange={(event) => updateChatDefault("triggerNamePattern", event.target.value)} /></label>}
         <label><span>Custom instructions mode</span><select value={draft.chatDefaults.promptMode} onChange={(event) => updateChatDefault("promptMode", event.target.value)}><option value="append">Append to main instructions</option><option value="replace">Replace main instructions</option></select></label>

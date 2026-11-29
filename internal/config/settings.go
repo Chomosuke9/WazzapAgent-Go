@@ -20,6 +20,11 @@ type ChatDefaults struct {
 	TriggerNameRegex   bool   `json:"triggerNameRegex"`
 	TriggerNamePattern string `json:"triggerNamePattern"`
 	TriggerSmart       bool   `json:"triggerSmart"`
+	// TriggerIdleMin and TriggerIdleMax set the idle trigger for new chats:
+	// after TriggerIdleMin group messages with no reply the Agent may chime
+	// in, and at TriggerIdleMax it always does. Both zero means off.
+	TriggerIdleMin int `json:"triggerIdleMin"`
+	TriggerIdleMax int `json:"triggerIdleMax"`
 }
 
 func DefaultChatDefaults() ChatDefaults {
@@ -27,7 +32,11 @@ func DefaultChatDefaults() ChatDefaults {
 }
 
 func (defaults ChatDefaults) Triggers() agent.TriggerConfig {
-	return agent.TriggerConfig{Mention: defaults.TriggerMention, Name: defaults.TriggerName, Reply: defaults.TriggerReply, NameRegex: defaults.TriggerNameRegex, NamePattern: defaults.TriggerNamePattern, Smart: defaults.TriggerSmart}
+	return agent.TriggerConfig{
+		Mention: defaults.TriggerMention, Name: defaults.TriggerName, Reply: defaults.TriggerReply,
+		NameRegex: defaults.TriggerNameRegex, NamePattern: defaults.TriggerNamePattern, Smart: defaults.TriggerSmart,
+		IdleMin: defaults.TriggerIdleMin, IdleMax: defaults.TriggerIdleMax,
+	}
 }
 
 func (defaults ChatDefaults) PromptOverride() *agent.PromptOverride {
