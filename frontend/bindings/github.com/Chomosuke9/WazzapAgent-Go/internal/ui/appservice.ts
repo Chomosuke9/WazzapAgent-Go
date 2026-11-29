@@ -151,6 +151,10 @@ export function SaveSettings(request: $models.SaveSettingsRequestDTO): $Cancella
     return $Call.ByID(3129592632, request);
 }
 
+export function SaveSettingsAndApply(request: $models.SaveSettingsAndApplyRequestDTO): $CancellablePromise<$models.SaveSettingsAndApplyResultDTO> {
+    return $Call.ByID(3654070167, request);
+}
+
 export function SaveWhatsAppChatSettings(request: $models.SaveWhatsAppChatSettingsRequestDTO): $CancellablePromise<$models.WhatsAppChatSettingsDTO> {
     return $Call.ByID(4255998644, request);
 }

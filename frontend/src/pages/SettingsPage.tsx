@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { StatusBadge } from "../components/StatusBadge";
-import { applyAgentSettings, getAgentRuntimeStatus, getSettings, resetWhatsAppChatSettings, saveSettings, type AgentRuntimeStatusDTO, type SettingsValuesDTO, type SettingsViewDTO } from "../services/backend";
+import { applyAgentSettings, getAgentRuntimeStatus, getSettings, resetWhatsAppChatSettings, saveSettings, saveSettingsAndApply, type AgentRuntimeStatusDTO, type SettingsValuesDTO, type SettingsViewDTO } from "../services/backend";
 
 const secretKeep = () => ({ action: "keep", value: "" });
 const settingsCategories = [
@@ -11,7 +11,7 @@ const settingsCategories = [
   { id: "advanced", label: "Advanced", description: "Connection policies, diagnostics, and launch configuration." },
 ] as const;
 type SettingsCategory = typeof settingsCategories[number]["id"];
-type ChatResetCategory = "moderation" | "triggers" | "instructions" | "all";
+type ChatResetCategory = "moderation" | "triggers" | "idle" | "instructions" | "all";
 
 const agentFieldLabels: Record<string, string> = {
   ASSISTANT_NAME: "Assistant name",
@@ -159,6 +159,33 @@ export function SettingsPage() {
     }
   }
 
+  // applySavedChatDefaults saves the draft as it stands and, in the same step,
+  // writes the draft's chat defaults into every saved chat for the selected
+  // categories. It never leaves the defaults saved while the chats keep their
+  // old values: a failed apply restores the previous saved defaults.
+  async function applySavedChatDefaults(categories: ChatResetCategory[], label: string) {
+    if (!draft || !snapshot || busy || runtimeStatus?.state !== "running") return;
+    const accepted = window.confirm("Save these settings and apply " + label + " to every saved chat? This overwrites chat-specific values.");
+    if (!accepted) return;
+    setBusy(true);
+    setError(null);
+    setResetMessage("");
+    try {
+      const result = await saveSettingsAndApply({
+        expectedRevision: snapshot.revision,
+        patch: { draft, settings: draft, values: draft, secrets: { llmAPIKey: secretKeep(), fallbackAPIKey: secretKeep(), langSmithAPIKey: secretKeep(), typeSafeAPIKey: secretKeep(), directInvokeKey: secretKeep(), subagentToken: secretKeep(), subagentWebhookToken: secretKeep() } },
+        categories,
+      });
+      const chats = categories.reduce((sum, category) => sum + (result.changedChats?.[category] ?? 0), 0);
+      setResetMessage("Saved. Applied " + label + " to " + chats + (chats === 1 ? " chat." : " chats."));
+      await refreshRuntime();
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : "Could not apply " + label + ".");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (error && !draft) return <div className="page"><header className="page-header"><div><p className="eyebrow">SETTINGS</p><h1>Settings</h1><p className="lede">Your settings could not be loaded. Please try again.</p></div><StatusBadge tone="warn">Error</StatusBadge></header><section className="card error-text">{error}</section></div>;
   if (!draft || !snapshot) return <div className="page"><header className="page-header"><div><p className="eyebrow">SETTINGS</p><h1>Settings</h1><p className="lede">Loading saved settings…</p></div><StatusBadge>Loading</StatusBadge></header></div>;
 
@@ -196,6 +223,7 @@ export function SettingsPage() {
         <div className="reset-chat-settings-actions">
           <button type="button" className="button secondary" disabled={busy || !saved || runtimeStatus?.state !== "running" || runtimeStatus?.pendingChanges} onClick={() => void resetSavedChatSettings("moderation", "moderation")}>Reset moderation in all chats</button>
           <button type="button" className="button secondary" disabled={busy || !saved || runtimeStatus?.state !== "running" || runtimeStatus?.pendingChanges} onClick={() => void resetSavedChatSettings("triggers", "triggers")}>Reset triggers in all chats</button>
+          <button type="button" className="button secondary" disabled={busy || !saved || runtimeStatus?.state !== "running" || runtimeStatus?.pendingChanges} onClick={() => void resetSavedChatSettings("idle", "the idle trigger")}>Reset idle trigger in all chats</button>
           <button type="button" className="button secondary" disabled={busy || !saved || runtimeStatus?.state !== "running" || runtimeStatus?.pendingChanges} onClick={() => void resetSavedChatSettings("instructions", "custom instructions")}>Reset custom instructions in all chats</button>
           <button type="button" className="button secondary" disabled={busy || !saved || runtimeStatus?.state !== "running" || runtimeStatus?.pendingChanges} onClick={() => void resetSavedChatSettings("all", "all chat settings")}>Reset all chat settings</button>
         </div>
@@ -215,6 +243,11 @@ export function SettingsPage() {
           <label><span>After</span><input type="number" min={0} max={1000} value={draft.chatDefaults.triggerIdleMin} onChange={(event) => updateChatDefault("triggerIdleMin", Math.max(0, Math.floor(Number(event.target.value) || 0)))} /> messages</label>
           <label><span>up to</span><input type="number" min={0} max={1000} value={draft.chatDefaults.triggerIdleMax} onChange={(event) => updateChatDefault("triggerIdleMax", Math.max(0, Math.floor(Number(event.target.value) || 0)))} /></label>
           <small>Both zero leaves it off. When equal, the Agent always joins after that many messages with no reply. In a chat: /trigger idle</small>
+        </div></div>
+        <div className="wide"><span>Apply now</span><div className="trigger-options">
+          <button type="button" className="button secondary" disabled={busy || runtimeStatus?.state !== "running"} onClick={() => void applySavedChatDefaults(["idle"], "the idle trigger")}>Save and apply idle trigger to all chats</button>
+          <button type="button" className="button secondary" disabled={busy || runtimeStatus?.state !== "running"} onClick={() => void applySavedChatDefaults(["moderation", "triggers", "idle", "instructions"], "all chat settings")}>Save and apply all chat settings to all chats</button>
+          <small>Writes the values above into every saved chat now, including chats that already exist, instead of only new chats.</small>
         </div></div>
         {draft.chatDefaults.triggerName && <label className="wide"><input type="checkbox" checked={draft.chatDefaults.triggerNameRegex} onChange={(event) => updateChatDefault("triggerNameRegex", event.target.checked)} /> Use a custom regex for the name trigger</label>}
         {draft.chatDefaults.triggerName && draft.chatDefaults.triggerNameRegex && <label className="wide"><span>Regex pattern</span><input value={draft.chatDefaults.triggerNamePattern} maxLength={512} onChange={(event) => updateChatDefault("triggerNamePattern", event.target.value)} /></label>}

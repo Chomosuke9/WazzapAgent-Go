@@ -211,9 +211,10 @@ const (
 	ResetChatModeration ChatSettingsResetMask = 1 << iota
 	ResetChatTriggers
 	ResetChatPromptOverride
+	ResetChatIdle
 )
 
-const resetAllChatSettings = ResetChatModeration | ResetChatTriggers | ResetChatPromptOverride
+const resetAllChatSettings = ResetChatModeration | ResetChatTriggers | ResetChatPromptOverride | ResetChatIdle
 
 // ResetAccountChatSettings applies the selected chat defaults to every saved
 // chat configuration for an account in one transaction. Only selected
@@ -258,8 +259,6 @@ func (store *ConfigStore) ResetAccountChatSettings(
 			{"trigger_name_pattern", defaults.Triggers.NamePattern},
 			{"trigger_smart", boolInt(defaults.Triggers.Smart)},
 			{"trigger_smart_rules", defaults.Triggers.SmartRules},
-			{"trigger_idle_min", defaults.Triggers.IdleMin},
-			{"trigger_idle_max", defaults.Triggers.IdleMax},
 		}
 		changed := make([]string, 0, len(triggerValues))
 		for _, item := range triggerValues {
@@ -269,6 +268,14 @@ func (store *ConfigStore) ResetAccountChatSettings(
 			conditionArgs = append(conditionArgs, item.value)
 		}
 		conditions = append(conditions, "("+strings.Join(changed, " OR ")+")")
+	}
+	if categories&ResetChatIdle != 0 {
+		// The idle count only means something against a chat's own thresholds;
+		// a chat that takes the defaults starts counting fresh.
+		sets = append(sets, "trigger_idle_min = ?", "trigger_idle_max = ?")
+		setArgs = append(setArgs, defaults.Triggers.IdleMin, defaults.Triggers.IdleMax)
+		conditions = append(conditions, "(trigger_idle_min <> ? OR trigger_idle_max <> ?)")
+		conditionArgs = append(conditionArgs, defaults.Triggers.IdleMin, defaults.Triggers.IdleMax)
 	}
 	if categories&ResetChatPromptOverride != 0 {
 		mode, text := nullableOverride(defaults.PromptOverride)
@@ -305,6 +312,16 @@ func (store *ConfigStore) ResetAccountChatSettings(
 	changed, err := result.RowsAffected()
 	if err != nil {
 		return 0, storageError("inspect account chat settings reset", err)
+	}
+	if categories&ResetChatIdle != 0 {
+		// The idle count only means something against a chat's own thresholds,
+		// so every chat that now takes the default starts counting fresh. This
+		// runs in the same transaction as the thresholds.
+		if _, err := tx.ExecContext(ctx,
+			"DELETE FROM chat_idle_state WHERE tenant_id = ? AND account_id = ?",
+			tenantID.String(), accountID.String()); err != nil {
+			return 0, storageError("reset account idle counts", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, storageError("commit account chat settings reset", err)

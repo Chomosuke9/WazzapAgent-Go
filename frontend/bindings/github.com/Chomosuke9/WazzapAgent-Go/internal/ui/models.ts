@@ -85,6 +85,17 @@ export interface SaveSettingsRequestDTO {
     "patch": SettingsPatchDTO;
 }
 
+export interface SaveSettingsAndApplyRequestDTO {
+    "expectedRevision": string;
+    "patch": SettingsPatchDTO;
+    "categories": string[] | null;
+}
+
+export interface SaveSettingsAndApplyResultDTO {
+    "revision": string;
+    "changedChats": { [key: string]: number } | null;
+}
+
 export interface SaveSettingsResultDTO {
     "view": SettingsViewDTO;
     "revision": string;

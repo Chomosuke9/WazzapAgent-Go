@@ -19,6 +19,8 @@ export type {
     ResetWhatsAppChatSettingsResultDTO,
     SaveSettingsRequestDTO,
     SaveSettingsResultDTO,
+    SaveSettingsAndApplyRequestDTO,
+    SaveSettingsAndApplyResultDTO,
     SaveWhatsAppChatSettingsRequestDTO,
     ScheduleWhatsAppBroadcastRequestDTO,
     SecretPatchDTO,

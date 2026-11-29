@@ -228,6 +228,23 @@ type ResetWhatsAppChatSettingsResultDTO struct {
 	ChangedChats int64 `json:"changedChats"`
 }
 
+// SaveSettingsAndApplyRequestDTO replaces the saved settings and applies the
+// selected chat-default categories to every saved chat in one step, so no
+// window exists where the defaults are saved but the chats still hold their
+// old values.
+type SaveSettingsAndApplyRequestDTO struct {
+	ExpectedRevision string           `json:"expectedRevision"`
+	Patch            SettingsPatchDTO `json:"patch"`
+	Categories       []string         `json:"categories"`
+}
+
+// SaveSettingsAndApplyResultDTO is the new settings revision plus how many
+// chats each applied category changed.
+type SaveSettingsAndApplyResultDTO struct {
+	Revision     string           `json:"revision"`
+	ChangedChats map[string]int64 `json:"changedChats"`
+}
+
 const chatActionTimeout = 45 * time.Second
 
 // AppService exposes the stable application and settings bindings. Runtime and
@@ -599,17 +616,99 @@ func (s *AppService) ResetWhatsAppChatSettings(request ResetWhatsAppChatSettings
 	if view.Revision != expectedRevision {
 		return ResetWhatsAppChatSettingsResultDTO{}, errors.New("Saved settings changed. Reload Settings and try again.")
 	}
-	var changed int64
-	err = s.withChatActions(func(runtime control.ManagedAgentChatActions, ctx context.Context) error {
-		var resetErr error
-		changed, resetErr = runtime.ResetChatSettings(ctx, control.ChatSettingsResetCategory(request.Category), view.Values.ChatDefaults)
-		return resetErr
-	})
+	changed, err := s.applyChatDefaults(view.Values.ChatDefaults, control.ChatSettingsResetCategory(request.Category))
 	if err != nil {
 		return ResetWhatsAppChatSettingsResultDTO{}, err
 	}
 	s.recordChatAction("INFO", "Saved chat settings reset", nil)
 	return ResetWhatsAppChatSettingsResultDTO{ChangedChats: changed}, nil
+}
+
+// applyChatDefaults writes the given chat defaults into every saved chat for
+// the selected category.
+func (s *AppService) applyChatDefaults(defaults config.ChatDefaults, category control.ChatSettingsResetCategory) (int64, error) {
+	var changed int64
+	err := s.withChatActions(func(runtime control.ManagedAgentChatActions, ctx context.Context) error {
+		var resetErr error
+		changed, resetErr = runtime.ResetChatSettings(ctx, category, defaults)
+		return resetErr
+	})
+	return changed, err
+}
+
+// SaveSettingsAndApply saves the draft and applies its chat defaults to every
+// saved chat. If a chat cannot be updated, the saved settings are restored to
+// the draft's revision and the error is returned, so a failed apply never
+// leaves the defaults saved but the chats unchanged.
+func (s *AppService) SaveSettingsAndApply(request SaveSettingsAndApplyRequestDTO) (SaveSettingsAndApplyResultDTO, error) {
+	if s.control == nil {
+		return SaveSettingsAndApplyResultDTO{}, errors.New("settings controller is not initialized")
+	}
+	expected, err := strconv.ParseUint(request.ExpectedRevision, 10, 64)
+	if err != nil {
+		return SaveSettingsAndApplyResultDTO{}, errors.New("expectedRevision must be an unsigned integer")
+	}
+	patch, err := patchFromDTO(request.Patch)
+	if err != nil {
+		return SaveSettingsAndApplyResultDTO{}, err
+	}
+	categories, err := parseChatDefaultsCategories(request.Categories)
+	if err != nil {
+		return SaveSettingsAndApplyResultDTO{}, err
+	}
+	before, err := s.control.GetSettings(context.Background())
+	if err != nil {
+		return SaveSettingsAndApplyResultDTO{}, err
+	}
+	result, err := s.control.Save(context.Background(), expected, patch)
+	if err != nil {
+		s.recordLog("ERROR", "Could not save settings", err)
+		return SaveSettingsAndApplyResultDTO{}, err
+	}
+	changedChats := make(map[string]int64, len(categories))
+	for _, category := range categories {
+		changed, applyErr := s.applyChatDefaults(result.View.Values.ChatDefaults, category)
+		if applyErr != nil {
+			restore := before.Values.Settings
+			if latest, loadErr := s.control.GetSettings(context.Background()); loadErr == nil {
+				restore = latest.Values.Settings
+			}
+			restore.ChatDefaults = before.Values.ChatDefaults
+			_, restoreErr := s.control.Save(context.Background(), result.View.Revision, control.SettingsPatch{Draft: restore})
+			if restoreErr != nil {
+				return SaveSettingsAndApplyResultDTO{}, fmt.Errorf("apply chat defaults: %w; could not restore the previous defaults: %v", applyErr, restoreErr)
+			}
+			return SaveSettingsAndApplyResultDTO{}, fmt.Errorf("apply chat defaults: %w", applyErr)
+		}
+		changedChats[string(category)] = changed
+	}
+	s.recordChatAction("INFO", "Saved chat settings applied to all chats", nil)
+	return SaveSettingsAndApplyResultDTO{Revision: strconv.FormatUint(result.View.Revision, 10), ChangedChats: changedChats}, nil
+}
+
+// parseChatDefaultsCategories validates the categories of an apply request and
+// drops duplicates. At least one is required.
+func parseChatDefaultsCategories(values []string) ([]control.ChatSettingsResetCategory, error) {
+	if len(values) == 0 {
+		return nil, errors.New("select at least one chat setting to apply")
+	}
+	seen := make(map[control.ChatSettingsResetCategory]bool, len(values))
+	categories := make([]control.ChatSettingsResetCategory, 0, len(values))
+	for _, value := range values {
+		category := control.ChatSettingsResetCategory(value)
+		switch category {
+		case control.ChatSettingsResetModeration, control.ChatSettingsResetTriggers, control.ChatSettingsResetIdle,
+			control.ChatSettingsResetPrompt, control.ChatSettingsResetAll:
+		default:
+			return nil, fmt.Errorf("unknown chat setting category %q", value)
+		}
+		if seen[category] {
+			continue
+		}
+		seen[category] = true
+		categories = append(categories, category)
+	}
+	return categories, nil
 }
 
 func (s *AppService) SaveWhatsAppChatSettings(request SaveWhatsAppChatSettingsRequestDTO) (WhatsAppChatSettingsDTO, error) {

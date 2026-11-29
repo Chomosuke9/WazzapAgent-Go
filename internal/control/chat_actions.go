@@ -14,6 +14,7 @@ type ChatSettingsResetCategory string
 const (
 	ChatSettingsResetModeration ChatSettingsResetCategory = "moderation"
 	ChatSettingsResetTriggers   ChatSettingsResetCategory = "triggers"
+	ChatSettingsResetIdle       ChatSettingsResetCategory = "idle"
 	ChatSettingsResetPrompt     ChatSettingsResetCategory = "instructions"
 	ChatSettingsResetAll        ChatSettingsResetCategory = "all"
 )

@@ -85,6 +85,7 @@ export const sendWhatsAppBroadcast = (...args: Parameters<Service["SendWhatsAppB
 export const getWhatsAppChatSettings = (chatID: string) => call("GetWhatsAppChatSettings", chatID);
 export const saveWhatsAppChatSettings = (...args: Parameters<Service["SaveWhatsAppChatSettings"]>) => call("SaveWhatsAppChatSettings", ...args);
 export const resetWhatsAppChatSettings = (...args: Parameters<Service["ResetWhatsAppChatSettings"]>) => call("ResetWhatsAppChatSettings", ...args);
+export const saveSettingsAndApply = (...args: Parameters<Service["SaveSettingsAndApply"]>) => call("SaveSettingsAndApply", ...args);
 export const getWhatsAppChatTasks = (chatID: string) => call("GetWhatsAppChatTasks", chatID).then(list);
 export const addWhatsAppChatTask = (...args: Parameters<Service["AddWhatsAppChatTask"]>) => call("AddWhatsAppChatTask", ...args);
 export const deleteWhatsAppChatTask = (chatID: string, taskID: string, daily: boolean) => call("DeleteWhatsAppChatTask", chatID, taskID, daily);

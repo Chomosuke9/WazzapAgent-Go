@@ -315,10 +315,12 @@ func (application *Application) ResetChatSettings(
 		categories = appsqlite.ResetChatModeration
 	case control.ChatSettingsResetTriggers:
 		categories = appsqlite.ResetChatTriggers
+	case control.ChatSettingsResetIdle:
+		categories = appsqlite.ResetChatIdle
 	case control.ChatSettingsResetPrompt:
 		categories = appsqlite.ResetChatPromptOverride
 	case control.ChatSettingsResetAll:
-		categories = appsqlite.ResetChatModeration | appsqlite.ResetChatTriggers | appsqlite.ResetChatPromptOverride
+		categories = appsqlite.ResetChatModeration | appsqlite.ResetChatTriggers | appsqlite.ResetChatIdle | appsqlite.ResetChatPromptOverride
 	default:
 		return 0, agent.NewError(agent.ErrorInvalidArgument, "reset WhatsApp chat settings", errors.New("chat settings reset category is invalid"))
 	}
